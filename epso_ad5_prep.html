@@ -50,6 +50,9 @@
 }}
 *{box-sizing:border-box;}
 html,body{margin:0;padding:0;}
+/* Pas de « tirer pour rafraîchir » sur smartphone : le geste se déclenche trop
+   facilement en remontant une page. Le menu du navigateur rafraîchit toujours. */
+html,body{overscroll-behavior-y:contain;}
 body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:17px;line-height:1.65;
   -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;padding-bottom:64px;}
 h1,h2,h3{margin:0 0 .5em;line-height:1.3;letter-spacing:-.015em;font-weight:650;}
@@ -562,6 +565,20 @@ body.tao-th-creme{--bg:#F3E9C8;--surface:#FBF3DC;--subtle:#F1E6C4;--sunken:#F7ED
 #taoLR .lr-taille{left:8px;cursor:ns-resize;}
 #taoLR .lr-depl{left:50%;transform:translateX(-50%);cursor:grab;}
 body.tao-lr .tao-top{z-index:66;}
+/* Reprise de session et notifications */
+.reprise-bar{margin-top:16px;}
+.reprise-in{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px;background:var(--accent-soft);
+  border:1px solid var(--accent);border-radius:var(--r-sm);padding:12px 14px;font-size:14.5px;line-height:1.45;color:var(--ink);}
+.reprise-b{display:flex;flex-wrap:wrap;gap:8px;}
+.reprise-b .btn{padding:9px 16px;min-height:42px;font-size:14.5px;}
+.toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translate(-50%,8px);width:max-content;max-width:min(92vw,520px);
+  background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:var(--r-sm);font-size:14.5px;line-height:1.45;
+  box-shadow:0 8px 28px rgba(0,0,0,.28);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:90;}
+.toast.on{opacity:1;transform:translate(-50%,0);}
+body:has(#ttsBar:not(.hidden)) .toast{bottom:calc(96px + env(safe-area-inset-bottom,0px));}
+.off-etat.ok{color:var(--good);}
+.off-liste{font-size:14.5px;line-height:1.6;padding-left:20px;margin:10px 0 0;}
+.off-liste li{margin-bottom:8px;}
 .tao-dlg-fond{position:fixed;inset:0;z-index:80;background:rgba(10,12,16,.45);display:flex;align-items:center;justify-content:center;padding:16px;}
 .tao-dlg{background:var(--surface);color:var(--ink);border-radius:14px;max-width:520px;width:100%;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.3);max-height:90vh;overflow:auto;}
 .tao-dlg h3{margin:0 0 10px;font-size:18px;}
@@ -9126,7 +9143,7 @@ function shuffleOpts(item){
   const pinned = item.opts.map((o,i)=>i).filter(i=>String(item.opts[i])===NONE_OPT || String(item.opts[i])===IMPOSSIBLE_OPT);
   const free = shuffle(item.opts.map((_,i)=>i).filter(i=>pinned.indexOf(i)<0));
   const p = free.concat(pinned);
-  return {opts:p.map(i=>item.opts[i]), c:p.indexOf(item.c)};
+  return {opts:p.map(i=>item.opts[i]), c:p.indexOf(item.c), p};
 }
 function fmtTime(s){ if(s<0) s=0; const m=Math.floor(s/60), r=s%60; return m+':'+(r<10?'0':'')+r; }
 
@@ -9147,7 +9164,144 @@ function syncHeaderH(){
   if(h) document.documentElement.style.setProperty('--header-h', h.offsetHeight+'px');
 }
 window.addEventListener('resize', syncHeaderH);
-function goTo(id){ clearInterval(ACTIVE_TIMER); taoOutilsFin(); document.body.classList.remove('tao-on'); CURRENT = id; renderTabs(); RENDERERS[id](); ttsSyncCours(); ttsPaint(); window.scrollTo({top:0,behavior:'smooth'}); }
+function goTo(id, depuisHistorique){
+  repriseSuspendre(); ongletSauver();
+  clearInterval(ACTIVE_TIMER); taoOutilsFin(); document.body.classList.remove('tao-on');
+  CURRENT = id;
+  if(!depuisHistorique) historiqueOnglet(id);
+  renderTabs(); RENDERERS[id](); repriseBandeau(); ttsSyncCours(); ttsPaint(); window.scrollTo({top:0,behavior:'smooth'});
+}
+
+/* ================= REPRISE APRÈS RAFRAÎCHISSEMENT OU RETOUR =================
+   Sur smartphone, un geste retour ou un rafraîchissement involontaire est vite
+   arrivé. La session en cours s'enregistre donc sur l'appareil à chaque écran, à
+   chaque réponse et toutes les cinq secondes de chrono ; au rechargement, elle
+   reprend exactement où elle en était (mêmes questions, même ordre des options,
+   réponse déjà donnée, temps restant). Le temps passé hors de l'app ne compte
+   pas. Pendant une session, le geste retour est intercepté : il ne ferme plus
+   rien. Changer d'onglet suspend la session, un bandeau propose de la reprendre. */
+const REPRISE_CLE = 'epso-reprise', REPRISE_AUTO_H = 12, REPRISE_MAX_J = 14;
+let REPRISE_SAUVER = null;   // enregistre la session en cours ; null hors session
+let ONGLET_SAUVER = null;    // état propre à un onglet (le chrono de l'EUFTE)
+function repriseLire(){
+  try{
+    const r = JSON.parse(localStorage.getItem(REPRISE_CLE)||'null');
+    if(!r || typeof r!=='object' || !r.type || !r.t) return null;
+    if(Date.now()-r.t > REPRISE_MAX_J*86400000){ localStorage.removeItem(REPRISE_CLE); return null; }
+    return r;
+  }catch(e){ return null; }
+}
+function repriseEcrire(etat){
+  try{ localStorage.setItem(REPRISE_CLE, JSON.stringify(Object.assign({t:Date.now(), onglet:CURRENT}, etat))); return true; }
+  catch(e){ return false; }
+}
+function repriseFin(){ REPRISE_SAUVER = null; try{ localStorage.removeItem(REPRISE_CLE); }catch(e){} repriseBandeau(); }
+function quitterSession(dest){ repriseFin(); goTo(dest); }
+/* Une session commence : elle s'enregistre aussitôt, et une entrée d'historique
+   est posée pour que le geste retour reste dans l'app au lieu de la quitter. */
+function sessionDebut(sauver){
+  REPRISE_SAUVER = sauver; sauver();
+  try{ const s = history.state; if(!(s && s.session)) history.pushState({epso:1, onglet:CURRENT, session:1}, ''); }catch(e){}
+  repriseBandeau();
+}
+function repriseSuspendre(){
+  if(REPRISE_SAUVER){ try{ REPRISE_SAUVER(); }catch(e){} REPRISE_SAUVER = null; }
+  const r = repriseLire();
+  if(r && !r.suspendue){ r.suspendue = true; try{ localStorage.setItem(REPRISE_CLE, JSON.stringify(r)); }catch(e){} }
+}
+function ongletSauver(){ if(ONGLET_SAUVER){ try{ ONGLET_SAUVER(); }catch(e){} ONGLET_SAUVER = null; } }
+function historiqueOnglet(id){
+  try{
+    const s = history.state;
+    if(s && s.session) history.replaceState({epso:1, onglet:id}, '');
+    else if(!s || s.onglet!==id) history.pushState({epso:1, onglet:id}, '');
+  }catch(e){}
+}
+const depuisQuand = t => { const m = Math.round((Date.now()-t)/60000); return m<1 ? 'à l\'instant' : m<60 ? 'il y a '+m+' min' : m<1440 ? 'il y a '+Math.round(m/60)+' h' : 'il y a '+Math.round(m/1440)+' j'; };
+function repriseLibelle(r){
+  const n = Array.isArray(r.items) ? r.items.length : 0;
+  if(r.type==='qcm') return r.ep+' · '+r.title+' · question '+Math.min(r.idx+1, n)+' sur '+n;
+  if(r.type==='verbal') return 'Raisonnement verbal · texte '+Math.min(r.idx+1, n)+' sur '+n;
+  if(r.type==='abs') return 'Raisonnement abstrait · série '+Math.min(r.idx+1, n)+' sur '+n;
+  if(r.type==='mega') return 'Méga-révision · question '+Math.min(r.i+1, r.plan.length)+' sur '+r.plan.length;
+  if(r.type==='tao') return r.titre+(r.phase==='res' ? ' · correction' : ' · partie '+(r.ip+1)+' sur '+r.parts.length);
+  return 'Session';
+}
+/* Bandeau sous les onglets : seulement pour une session suspendue, jamais
+   pendant qu'une session tourne. */
+function repriseBandeau(){
+  let b = document.getElementById('repriseBar');
+  const r = REPRISE_SAUVER ? null : repriseLire();
+  if(!r){ if(b) b.remove(); return; }
+  if(!b){ b = document.createElement('div'); b.id = 'repriseBar'; b.className = 'wrap reprise-bar'; document.getElementById('app').before(b); }
+  const res = r.type==='tao' && r.phase==='res';
+  let lib = 'Session';
+  try{ lib = repriseLibelle(r); }catch(e){}
+  b.innerHTML = '<div class="reprise-in" role="region" aria-label="Session interrompue"><span><b>'+(res ? 'Correction gardée' : 'Session interrompue')+'</b> · '+lib+' · '+depuisQuand(r.t)+'</span>'
+    +'<span class="reprise-b"><button class="btn" id="repGo">'+(res ? 'Revoir la correction' : 'Reprendre')+'</button><button class="btn ghost" id="repStop">'+(res ? 'Fermer' : 'Abandonner')+'</button></span></div>';
+  b.querySelector('#repGo').addEventListener('click', ()=>reprendre(repriseLire()));
+  b.querySelector('#repStop').addEventListener('click', ()=>{ repriseFin(); });
+}
+/* Les banques d'où une session reprise retire ses questions pour « Refaire ». */
+const QCM_SOURCES = {
+  numExam: ()=>mkNumericExam(NUM_COUNT),
+  numWarm: ()=>mkNumericPool(),
+  eu: ()=>p2Bank(EU_QUIZ, EU_QUIZ_EN),
+  dg: ()=>p2Bank(DIGITAL_QUIZ, DIGITAL_QUIZ_EN),
+};
+function reprendre(r){
+  if(!r){ repriseBandeau(); return false; }
+  const onglet = RENDERERS[r.onglet] ? r.onglet : 'dashboard';
+  goTo(onglet);
+  try{
+    if(r.type==='qcm'){
+      const src = QCM_SOURCES[r.source];
+      runQCMSession(src ? src() : r.items, r.statKey, r.secPerQ, r.title, r.ep, r.backTo, r.items.length,
+        {ordered:r.ordered, lang:r.lang, source:r.source, regen: r.source==='numExam' ? src : null}, r);
+    }
+    else if(r.type==='verbal') runVerbalSession(VERBAL_ALL, r);
+    else if(r.type==='abs') runAbstractSession(r.mk==='exam' ? mkAbsExam : mkAbsSeries, r);
+    else if(r.type==='mega') runMega(r.ids.map(id=>MEGA.find(b=>b.id===id)).filter(Boolean), r.mode, r);
+    else if(r.type==='tao') runTAO({quoi:r.quoi, titre:r.titre, retour:r.retour, parties:[], refaire:()=>examenTAO(r.quoi, r.retour)}, r);
+    else throw new Error('type inconnu');
+    return true;
+  }catch(e){
+    try{ console.error(e); }catch(_){}
+    repriseFin(); goTo(onglet); toast('Cette session n\'a pas pu être reprise : elle a été abandonnée.');
+    return false;
+  }
+}
+function toast(msg){
+  let t = document.getElementById('toast');
+  if(!t){ t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; t.setAttribute('role','status'); document.body.appendChild(t); }
+  t.textContent = msg; t.classList.add('on');
+  clearTimeout(toast.h); toast.h = setTimeout(()=>t.classList.remove('on'), 4200);
+}
+/* Le geste retour pendant une session : on remet l'entrée d'historique et on
+   prévient, au lieu de sortir. Hors session, il ramène à l'onglet précédent. */
+addEventListener('popstate', e=>{
+  if(REPRISE_SAUVER){
+    try{ history.pushState({epso:1, onglet:CURRENT, session:1}, ''); }catch(_){}
+    toast('Retour ignoré : la session continue et reste enregistrée. Pour en sortir, touche « Quitter ».');
+    return;
+  }
+  const s = e.state;
+  if(s && s.epso && RENDERERS[s.onglet]) goTo(s.onglet, true);
+});
+/* Dernier enregistrement quand la page passe en arrière-plan ou se ferme. */
+function sauverTout(){
+  if(REPRISE_SAUVER){ try{ REPRISE_SAUVER(); }catch(e){} }
+  if(ONGLET_SAUVER){ try{ ONGLET_SAUVER(); }catch(e){} }
+  try{ sessionStorage.setItem('epso-pos', JSON.stringify({onglet:CURRENT, y:Math.round(scrollY)})); }catch(e){}
+}
+addEventListener('pagehide', sauverTout);
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='hidden') sauverTout(); });
+/* Ordre d'affichage d'une question enregistrée : la permutation des options,
+   pas les options elles-mêmes, pour garder les liens avec les explications. */
+function vueDe(item, p){
+  if(!Array.isArray(p) || p.length!==item.opts.length || p.some(i=>!(i>=0 && i<item.opts.length))) return shuffleOpts(item);
+  return {opts:p.map(i=>item.opts[i]), c:p.indexOf(item.c), p};
+}
 
 /* ================= ACCUEIL ================= */
 /* Carte « prochaine étape » : la première étape datée du calendrier non encore
@@ -9532,14 +9686,18 @@ const DIG_COUNT=40,  DIG_SEC=45;    // 40 questions / 30 min, seuil 20/40
 /* ================= MOTEUR QCM ================= */
 /* `extra.ordered` garde l'ordre de la banque (séries de questions liées) ;
    `extra.regen` fournit une nouvelle banque pour « Refaire une session ». */
-function runQCMSession(bank, statKey, secPerQ, title, ep, backTo, maxQ, extra){
+function runQCMSession(bank, statKey, secPerQ, title, ep, backTo, maxQ, extra, R){
   const app = document.getElementById('app');
-  const ordered = !!(extra && extra.ordered);
-  const langAttr = extra && extra.lang ? ' lang="'+extra.lang+'"' : '';
+  extra = extra || {};
+  const ordered = !!extra.ordered;
+  const langAttr = extra.lang ? ' lang="'+extra.lang+'"' : '';
   const count = Math.min(maxQ || bank.length, bank.length);
-  const tirer = () => ordered ? bank.map((_,i)=>i).slice(0, count) : shuffle(bank.map((_,i)=>i)).slice(0, count);
-  let order = tirer();
-  let idx=0, score=0, answered=false, timer=null, timeLeft=order.length*secPerQ, ended=false, view=null;
+  const tirer = () => (ordered ? bank.map((_,i)=>i).slice(0, count) : shuffle(bank.map((_,i)=>i)).slice(0, count)).map(i=>bank[i]);
+  let serie = R ? R.items : tirer();
+  let idx = R ? Math.max(0, Math.min(R.idx|0, serie.length-1)) : 0, score = R ? R.score|0 : 0;
+  let answered=false, timer=null, timeLeft = R && R.timeLeft>0 ? R.timeLeft : serie.length*secPerQ, ended=false, view=null, choix=null;
+  const sauver = () => repriseEcrire({type:'qcm', items:serie, statKey, secPerQ, title, ep, backTo, source:extra.source||null, lang:extra.lang||null,
+    ordered, idx, score, timeLeft, p:view && view.p, choix});
 
   // ponytail: one countdown for the whole session, like the real exam. Paused while the
   // correction is on screen (the real test has no correction to read, so reading it
@@ -9549,18 +9707,19 @@ function runQCMSession(bank, statKey, secPerQ, title, ep, backTo, maxQ, extra){
     timer = ACTIVE_TIMER = setInterval(()=>{
       timeLeft--; const t=document.getElementById('tmr');
       if(t){ t.textContent=fmtTime(timeLeft); if(timeLeft<=30) t.classList.add('low'); }
+      if(timeLeft%5===0) sauver();
       if(timeLeft<=0){ clearInterval(timer); endSession(true); }
     },1000);
   }
-  function renderQ(){
-    answered=false;
-    const item = bank[order[idx]];
-    view = shuffleOpts(item);
+  function renderQ(p){
+    answered=false; choix=null;
+    const item = serie[idx];
+    view = p ? vueDe(item, p) : shuffleOpts(item);
     app.innerHTML = '<div class="card">'
-      +'<div class="section-title"><span class="eyebrow">'+ep+' · '+title+'</span><span class="q-count">'+(idx+1)+' / '+order.length+'</span></div>'
+      +'<div class="section-title"><span class="eyebrow">'+ep+' · '+title+'</span><span class="q-count">'+(idx+1)+' / '+serie.length+'</span></div>'
       +'<div class="timer-wrap"><span class="timer-txt" id="tmr">'+fmtTime(timeLeft)+'</span>'
       +'<span class="session-score" id="sc">Score : '+score+' / '+idx+'</span></div>'
-      +'<div class="session-prog"><i style="width:'+Math.round(100*idx/order.length)+'%"></i></div>'
+      +'<div class="session-prog"><i style="width:'+Math.round(100*idx/serie.length)+'%"></i></div>'
       +(statKey==='numeric'?'<div class="tao-tools inline"><button data-t="calc">Calculatrice</button><button data-t="notes">Bloc-notes</button></div>':'')
       +(item.table?'<div class="data-wrap">'+item.table+'</div>':'')
       +'<div class="qcm-question"'+langAttr+'>'+item.q+'</div>'
@@ -9568,21 +9727,25 @@ function runQCMSession(bank, statKey, secPerQ, title, ep, backTo, maxQ, extra){
       +'<div id="fb"'+langAttr+'></div>'
       +'<button class="btn wide hidden" id="nextBtn" style="margin-top:12px;">Suivant →</button></div>'
       +'<div class="quit-row"><button id="exitBtn">Quitter la session</button></div>';
-    document.getElementById('exitBtn').addEventListener('click',()=>goTo(backTo));
+    document.getElementById('exitBtn').addEventListener('click',()=>quitterSession(backTo));
     app.querySelectorAll('.tao-tools [data-t]').forEach(b=>b.addEventListener('click',()=>b.dataset.t==='calc'?taoCalculatrice():taoBlocNotes()));
     app.querySelectorAll('.qcm-opt').forEach(b=>b.addEventListener('click',()=>submit(parseInt(b.dataset.i))));
     document.getElementById('nextBtn').addEventListener('click',()=>{
       idx++;
-      if(idx<order.length){ renderQ(); startClock(); } else { endSession(false); }
+      if(idx<serie.length){ renderQ(); startClock(); } else { endSession(false); }
     });
+    sauver();
   }
-  function submit(choice){
-    if(answered) return; answered=true; clearInterval(timer);
-    const item = bank[order[idx]];
+  /* rejeu : réponse déjà comptée avant un rechargement, on la réaffiche seulement. */
+  function submit(choice, rejeu){
+    if(answered) return; answered=true; clearInterval(timer); choix = choice;
+    const item = serie[idx];
     const ok = choice===view.c;
-    if(ok) score++;
-    PROGRESS[statKey].att++; if(ok) PROGRESS[statKey].cor++;
-    saveProgress(); renderStreak();
+    if(!rejeu){
+      if(ok) score++;
+      PROGRESS[statKey].att++; if(ok) PROGRESS[statKey].cor++;
+      saveProgress(); renderStreak();
+    }
     const sc = document.getElementById('sc');
     if(sc) sc.textContent = 'Score : '+score+' / '+(idx+1);
     app.querySelectorAll('.qcm-opt').forEach((b,i)=>{
@@ -9592,24 +9755,26 @@ function runQCMSession(bank, statKey, secPerQ, title, ep, backTo, maxQ, extra){
     });
     document.getElementById('fb').innerHTML = '<div class="feedback '+(ok?'ok':'no')+'">'+(ok?'✓ Correct. ':'✗ Incorrect. ')+(item.ex||'')+'</div>';
     document.getElementById('nextBtn').classList.remove('hidden');
+    sauver();
   }
   function endSession(timedOut){
     if(ended) return; ended=true;
-    clearInterval(timer);
-    app.innerHTML = '<div class="card session-end"><span class="eyebrow">'+(timedOut?'Temps écoulé':'Session terminée')+'</span><div class="n">'+score+'/'+order.length+'</div>'
-      +(timedOut?'<p style="color:var(--bad);">Le temps imparti est écoulé : '+(order.length-idx)+' question(s) non traitée(s).</p>':'')
+    clearInterval(timer); repriseFin();
+    app.innerHTML = '<div class="card session-end"><span class="eyebrow">'+(timedOut?'Temps écoulé':'Session terminée')+'</span><div class="n">'+score+'/'+serie.length+'</div>'
+      +(timedOut?'<p style="color:var(--bad);">Le temps imparti est écoulé : '+(serie.length-idx)+' question(s) non traitée(s).</p>':'')
       +'<p style="color:var(--muted);">Statistiques cumulées mises à jour.</p>'
       +'<button class="btn" id="againBtn">Refaire une session</button>'
       +'<button class="btn ghost" id="backBtn" style="margin-top:8px;">Retour</button></div>';
     document.getElementById('againBtn').addEventListener('click',()=>{
-      if(extra && extra.regen) bank = extra.regen();
-      order=tirer(); idx=0; score=0; timeLeft=order.length*secPerQ; ended=false;
-      renderQ(); startClock();
+      if(extra.regen) bank = extra.regen();
+      serie=tirer(); idx=0; score=0; timeLeft=serie.length*secPerQ; ended=false;
+      renderQ(); startClock(); sessionDebut(sauver);
     });
     document.getElementById('backBtn').addEventListener('click',()=>goTo(backTo));
   }
-  renderQ();
-  startClock();
+  renderQ(R && R.p);
+  if(R && Number.isInteger(R.choix)) submit(R.choix, true); else startClock();
+  sessionDebut(sauver);
 }
 
 /* ================= VERBAL ================= */
@@ -9715,49 +9880,56 @@ function verbalDraw(BANK, n){
   try{ localStorage.setItem('epso-verbal-vus', JSON.stringify([...dejaVus])); }catch(e){}
   return pick;
 }
-function runVerbalSession(BANK){
+function runVerbalSession(BANK, R){
   const app = document.getElementById('app');
   const count = Math.min(VERB_COUNT, BANK.length);
-  let order = verbalDraw(BANK, count);
-  let idx=0, score=0, timeLeft=count*VERB_SEC, timer=null, answered=false, ended=false, view=null;
+  const tirer = () => verbalDraw(BANK, count).map(i=>BANK[i]);
+  let serie = R ? R.items : tirer();
+  let idx = R ? Math.max(0, Math.min(R.idx|0, serie.length-1)) : 0, score = R ? R.score|0 : 0;
+  let timeLeft = R && R.timeLeft>0 ? R.timeLeft : serie.length*VERB_SEC, timer=null, answered=false, ended=false, view=null, choix=null;
+  const sauver = () => repriseEcrire({type:'verbal', items:serie, idx, score, timeLeft, p:view && view.p, choix});
   function startClock(){
     clearInterval(timer);
     timer=ACTIVE_TIMER=setInterval(()=>{
       timeLeft--; const t=document.getElementById('tmr');
       if(t){t.textContent=fmtTime(timeLeft); if(timeLeft<=60) t.classList.add('low');}
+      if(timeLeft%5===0) sauver();
       if(timeLeft<=0){clearInterval(timer); endSession(true);}
     },1000);
   }
-  function renderP(){
-    answered=false;
-    const item = BANK[order[idx]];
-    view = shuffleOpts(item);
+  function renderP(p){
+    answered=false; choix=null;
+    const item = serie[idx];
+    view = p ? vueDe(item, p) : shuffleOpts(item);
     app.innerHTML = '<div class="card">'
-      +'<div class="section-title"><span class="eyebrow">Verbal · Texte '+(idx+1)+' / '+order.length+'</span>'
+      +'<div class="section-title"><span class="eyebrow">Verbal · Texte '+(idx+1)+' / '+serie.length+'</span>'
       +'<span class="q-count" id="sc">Score : '+score+' / '+idx+'</span></div>'
       +'<div class="timer-wrap"><span class="timer-txt" id="tmr">'+fmtTime(timeLeft)+'</span>'
-      +'<span class="session-score">temps global pour '+order.length+' textes</span></div>'
-      +'<div class="session-prog"><i style="width:'+Math.round(100*idx/order.length)+'%"></i></div>'
+      +'<span class="session-score">temps global pour '+serie.length+' textes</span></div>'
+      +'<div class="session-prog"><i style="width:'+Math.round(100*idx/serie.length)+'%"></i></div>'
       +'<div class="passage-box">'+item.passage+'</div>'
       +'<p style="font-size:13.5px;font-weight:600;margin:2px 0 10px;">Quelle affirmation est correcte, uniquement d\'après le texte ?</p>'
       +'<div id="opts">'+view.opts.map((o,i)=>'<button class="qcm-opt" data-i="'+i+'"><b>'+String.fromCharCode(65+i)+'.</b> '+o+'</button>').join('')+'</div>'
       +'<div id="fb"></div>'
       +'<button class="btn wide hidden" id="nextBtn" style="margin-top:12px;">Texte suivant →</button></div>'
       +'<div class="quit-row"><button id="exitBtn">Quitter la session</button></div>';
-    document.getElementById('exitBtn').addEventListener('click',()=>goTo('verbal'));
+    document.getElementById('exitBtn').addEventListener('click',()=>quitterSession('verbal'));
     app.querySelectorAll('.qcm-opt').forEach(b=>b.addEventListener('click',()=>submit(parseInt(b.dataset.i))));
     document.getElementById('nextBtn').addEventListener('click',()=>{
       idx++;
-      if(idx<order.length){ renderP(); startClock(); } else { endSession(false); }
+      if(idx<serie.length){ renderP(); startClock(); } else { endSession(false); }
     });
+    sauver();
   }
-  function submit(choice){
-    if(answered) return; answered=true; clearInterval(timer);
-    const item = BANK[order[idx]];
+  function submit(choice, rejeu){
+    if(answered) return; answered=true; clearInterval(timer); choix = choice;
+    const item = serie[idx];
     const ok = choice===view.c;
-    if(ok) score++;
-    PROGRESS.verbal.att++; if(ok) PROGRESS.verbal.cor++;
-    saveProgress(); renderStreak();
+    if(!rejeu){
+      if(ok) score++;
+      PROGRESS.verbal.att++; if(ok) PROGRESS.verbal.cor++;
+      saveProgress(); renderStreak();
+    }
     const sc = document.getElementById('sc');
     if(sc) sc.textContent = 'Score : '+score+' / '+(idx+1);
     app.querySelectorAll('.qcm-opt').forEach((b,i)=>{
@@ -9765,30 +9937,32 @@ function runVerbalSession(BANK){
       if(i===view.c) b.classList.add('correct');
       else if(i===choice) b.classList.add('incorrect');
     });
-    /* Verdict par affirmation, dans l'ordre affiché : les options ayant été
-       permutées, on retrouve chacune dans l'ordre d'origine par son texte. */
+    /* Verdict par affirmation, dans l'ordre affiché : la permutation des options
+       redonne, pour chacune, son verdict dans l'ordre d'origine. */
     const detail = item.why
-      ? '<ul class="why-list">'+view.opts.map((o,i)=>'<li><b>'+String.fromCharCode(65+i)+'.</b> '+item.why[item.opts.indexOf(o)]+'</li>').join('')+'</ul>'
+      ? '<ul class="why-list">'+view.p.map((k,i)=>'<li><b>'+String.fromCharCode(65+i)+'.</b> '+item.why[k]+'</li>').join('')+'</ul>'
       : item.ex;
     document.getElementById('fb').innerHTML = '<div class="feedback '+(ok?'ok':'no')+'">'+(ok?'✓ Correct. ':'✗ Incorrect. ')+'La bonne réponse est '+String.fromCharCode(65+view.c)+'. '+detail+'</div>';
     document.getElementById('nextBtn').classList.remove('hidden');
+    sauver();
   }
   function endSession(timedOut){
     if(ended) return; ended=true;
-    clearInterval(timer);
-    app.innerHTML = '<div class="card session-end"><span class="eyebrow">'+(timedOut?'Temps écoulé':'Session terminée')+'</span><div class="n">'+score+'/'+order.length+'</div>'
-      +(timedOut?'<p style="color:var(--bad);">Le temps global est écoulé : '+(order.length-idx)+' texte(s) non traité(s). Au concours, ils ne rapportent aucun point.</p>':'')
+    clearInterval(timer); repriseFin();
+    app.innerHTML = '<div class="card session-end"><span class="eyebrow">'+(timedOut?'Temps écoulé':'Session terminée')+'</span><div class="n">'+score+'/'+serie.length+'</div>'
+      +(timedOut?'<p style="color:var(--bad);">Le temps global est écoulé : '+(serie.length-idx)+' texte(s) non traité(s). Au concours, ils ne rapportent aucun point.</p>':'')
       +'<p style="color:var(--muted);">Statistiques cumulées mises à jour.</p>'
       +'<button class="btn" id="againBtn">Refaire une session</button>'
       +'<button class="btn ghost" id="backBtn" style="margin-top:8px;">Retour</button></div>';
     document.getElementById('againBtn').addEventListener('click',()=>{
-      order=verbalDraw(BANK, count); idx=0; score=0; timeLeft=count*VERB_SEC; ended=false;
-      renderP(); startClock();
+      serie=tirer(); idx=0; score=0; timeLeft=serie.length*VERB_SEC; ended=false;
+      renderP(); startClock(); sessionDebut(sauver);
     });
     document.getElementById('backBtn').addEventListener('click',()=>goTo('verbal'));
   }
-  renderP();
-  startClock();
+  renderP(R && R.p);
+  if(R && Number.isInteger(R.choix)) submit(R.choix, true); else startClock();
+  sessionDebut(sauver);
 }
 
 /* ================= NUM + ABSTRAIT ================= */
@@ -10126,31 +10300,34 @@ function megaLier(){
   if(b('megaExpress')) b('megaExpress').addEventListener('click', ()=>runMega(MEGA, 'express'));
   if(b('megaFaibles')) b('megaFaibles').addEventListener('click', ()=>{ const d = megaDernier(); runMega(MEGA.filter(x=>d.faibles.indexOf(x.id)>=0), 'complet'); });
 }
-function runMega(blocs, mode){
+function runMega(blocs, mode, R){
   const app = document.getElementById('app');
   const n = mode==='express' ? 1 : 3;
-  const plan = megaTirer(blocs, n);
-  const res = plan.map(()=>null);
-  const debut = Date.now();
-  let i = 0, view = null;
+  const plan = R ? R.plan.map(x=>({b:MEGA.find(B=>B.id===x.id), it:x.it})).filter(x=>x.b) : megaTirer(blocs, n);
+  const res = R && Array.isArray(R.res) && R.res.length===plan.length ? R.res : plan.map(()=>null);
+  const debut = Date.now() - (R && R.ecoule>0 ? R.ecoule : 0);
+  let i = R ? Math.max(0, Math.min(R.i|0, plan.length)) : 0, view = null, ecran = 'intro', choixFait = null;
+  const sauver = () => repriseEcrire({type:'mega', ids:blocs.map(b=>b.id), mode, plan:plan.map(x=>({id:x.b.id, it:x.it})), res, i, ecran,
+    p:view && view.p, choix:choixFait, ecoule:Date.now()-debut});
   const kBloc = x => blocs.indexOf(x.b);
   const outils = '<div class="tao-tools inline"><button data-t="calc">Calculatrice</button><button data-t="notes">Bloc-notes</button></div>';
   const lierOutils = () => app.querySelectorAll('.tao-tools [data-t]').forEach(t=>t.addEventListener('click',()=>t.dataset.t==='calc'?taoCalculatrice():taoBlocNotes()));
   const quitter = () => '<div class="quit-row"><button id="megaQuit">Quitter la révision</button></div>';
-  const lierQuitter = () => document.getElementById('megaQuit').addEventListener('click', ()=>goTo('numabs'));
+  const lierQuitter = () => document.getElementById('megaQuit').addEventListener('click', ()=>quitterSession('numabs'));
   function intro(){
     const x = plan[i], k = kBloc(x);
     app.innerHTML = '<div class="card"><div class="section-title"><span class="eyebrow">Méga-révision · compétence '+(k+1)+' sur '+blocs.length+'</span><span class="q-count">'+i+' / '+plan.length+'</span></div>'
       +'<div class="session-prog"><i style="width:'+Math.round(100*i/plan.length)+'%"></i></div>'
       +'<h2 style="margin-top:10px;">'+x.b.nom+'</h2><div class="mega-rappel">'+x.b.rappel+'</div>'
       +'<button class="btn wide" id="megaGo">'+(n>1 ? 'Les trois questions' : 'La question')+' →</button></div>'+quitter();
-    document.getElementById('megaGo').addEventListener('click', question);
+    document.getElementById('megaGo').addEventListener('click', ()=>question());
     lierQuitter(); scrollTo({top:0});
+    ecran = 'intro'; view = null; choixFait = null; sauver();
   }
-  function question(){
+  function question(p){
     const x = plan[i], k = kBloc(x), it = x.it;
     const rang = plan.slice(0,i).filter(y=>y.b===x.b).length;
-    view = shuffleOpts(it);
+    view = p ? vueDe(it, p) : shuffleOpts(it); choixFait = null;
     app.innerHTML = '<div class="card"><div class="section-title"><span class="eyebrow">'+x.b.nom+(n>1 ? ' · question '+(rang+1)+' sur '+n : '')+'</span><span class="q-count">'+(i+1)+' / '+plan.length+'</span></div>'
       +'<div class="session-prog"><i style="width:'+Math.round(100*i/plan.length)+'%"></i></div>'
       +(mode==='express' || rang>0 ? '<details class="mth"><summary>Rappel de la méthode</summary>'+x.b.rappel+'</details>' : '')
@@ -10166,17 +10343,20 @@ function runMega(blocs, mode){
       else question();
     });
     lierOutils(); lierQuitter(); scrollTo({top:0});
+    ecran = 'question'; sauver();
   }
-  function repondre(choix){
-    if(res[i]!==null) return;
-    const ok = choix===view.c; res[i] = ok;
-    PROGRESS.numeric.att++; if(ok) PROGRESS.numeric.cor++;
-    saveProgress(); renderStreak();
+  /* rejeu : réponse donnée avant un rechargement, déjà comptée. */
+  function repondre(choix, rejeu){
+    if(res[i]!==null && !rejeu) return;
+    const ok = choix===view.c; choixFait = choix;
+    if(!rejeu){ res[i] = ok; PROGRESS.numeric.att++; if(ok) PROGRESS.numeric.cor++; saveProgress(); renderStreak(); }
     app.querySelectorAll('.qcm-opt').forEach((b,j)=>{ b.disabled = true; if(j===view.c) b.classList.add('correct'); else if(j===choix) b.classList.add('incorrect'); });
     document.getElementById('fb').innerHTML = '<div class="feedback '+(ok?'ok':'no')+'">'+(ok?'✓ Correct. ':'✗ Incorrect. La bonne réponse est '+view.opts[view.c]+'. ')+plan[i].it.ex+'</div>';
     document.getElementById('nextBtn').classList.remove('hidden');
+    sauver();
   }
   function bilan(){
+    repriseFin();
     const score = res.filter(Boolean).length, duree = Math.round((Date.now()-debut)/1000);
     const parBloc = blocs.map(b=>{ const r = plan.map((x,j)=>x.b===b ? res[j] : null).filter(v=>v!==null); return {b, ok:r.filter(Boolean).length, n:r.length}; }).filter(x=>x.n);
     const faible = x => x.ok < Math.ceil(x.n*2/3);
@@ -10196,7 +10376,10 @@ function runMega(blocs, mode){
     document.getElementById('megaBack').addEventListener('click', ()=>goTo('numabs'));
     scrollTo({top:0});
   }
-  if(mode==='express') question(); else intro();
+  if(i>=plan.length){ bilan(); return; }
+  if(R && R.ecran==='question'){ question(R.p); if(res[i]!==null && Number.isInteger(R.choix)) repondre(R.choix, true); }
+  else if(R || mode!=='express') intro(); else question();
+  sessionDebut(sauver);
 }
 
 function renderNumAbs(){
@@ -10383,38 +10566,41 @@ function renderNumAbs(){
   </div>`;
   document.getElementById('examNum').addEventListener('click',()=>runTAO(examenTAO('numeric','numabs')));
   document.getElementById('examAbs').addEventListener('click',()=>runTAO(examenTAO('abstract','numabs')));
-  document.getElementById('startNum').addEventListener('click',()=>runQCMSession(mkNumericExam(NUM_COUNT),'numeric',NUM_SEC,'Numérique','Test 2','numabs',NUM_COUNT,{ordered:true, regen:()=>mkNumericExam(NUM_COUNT)}));
-  document.getElementById('startNumWarm').addEventListener('click',()=>runQCMSession(mkNumericPool(),'numeric',NUM_SEC,'Numérique','Test 2','numabs',NUM_COUNT));
+  document.getElementById('startNum').addEventListener('click',()=>runQCMSession(mkNumericExam(NUM_COUNT),'numeric',NUM_SEC,'Numérique','Test 2','numabs',NUM_COUNT,{ordered:true, regen:()=>mkNumericExam(NUM_COUNT), source:'numExam'}));
+  document.getElementById('startNumWarm').addEventListener('click',()=>runQCMSession(mkNumericPool(),'numeric',NUM_SEC,'Numérique','Test 2','numabs',NUM_COUNT,{source:'numWarm'}));
   document.getElementById('startAbsExam').addEventListener('click', ()=>runAbstractSession(mkAbsExam));
   document.getElementById('startAbs').addEventListener('click', ()=>runAbstractSession(mkAbsSeries));
   megaLier();
 }
-function runAbstractSession(mk){
+function runAbstractSession(mk, R){
   const app = document.getElementById('app');
   const count = ABS_COUNT;
-  let series = mk(count);
+  const mkCle = mk===mkAbsExam ? 'exam' : 'series';
+  let series = R ? R.items : mk(count);
   /* Les items à éléments multiples arrivent déjà dessinés (chaînes SVG) ; les
      autres décrivent une forme que shapeSVG dessine. */
   const fig = o => typeof o==='string' ? o : shapeSVG(o);
-  let order = series.map((_,i)=>i);
-  let idx=0, score=0, timeLeft=count*ABS_SEC, timer=null, answered=false, ended=false, view=null;
+  let idx = R ? Math.max(0, Math.min(R.idx|0, series.length-1)) : 0, score = R ? R.score|0 : 0;
+  let timeLeft = R && R.timeLeft>0 ? R.timeLeft : series.length*ABS_SEC, timer=null, answered=false, ended=false, view=null, choix=null;
+  const sauver = () => repriseEcrire({type:'abs', mk:mkCle, items:series, idx, score, timeLeft, p:view && view.p, choix});
   function startClock(){
     clearInterval(timer);
     timer=ACTIVE_TIMER=setInterval(()=>{
       timeLeft--; const t=document.getElementById('tmr');
       if(t){t.textContent=fmtTime(timeLeft); if(timeLeft<=30) t.classList.add('low');}
+      if(timeLeft%5===0) sauver();
       if(timeLeft<=0){clearInterval(timer); endSession(true);}
     },1000);
   }
-  function renderQ(){
-    answered=false;
-    const item = series[order[idx]];
-    view = shuffleOpts(item);
+  function renderQ(p){
+    answered=false; choix=null;
+    const item = series[idx];
+    view = p ? vueDe(item, p) : shuffleOpts(item);
     app.innerHTML = '<div class="card">'
-      +'<div class="section-title"><span class="eyebrow">Abstrait · '+(idx+1)+' / '+order.length+'</span>'
+      +'<div class="section-title"><span class="eyebrow">Abstrait · '+(idx+1)+' / '+series.length+'</span>'
       +'<span class="q-count" id="sc">Score : '+score+' / '+idx+'</span></div>'
       +'<div class="timer-wrap"><span class="timer-txt" id="tmr">'+fmtTime(timeLeft)+'</span></div>'
-      +'<div class="session-prog"><i style="width:'+Math.round(100*idx/order.length)+'%"></i></div>'
+      +'<div class="session-prog"><i style="width:'+Math.round(100*idx/series.length)+'%"></i></div>'
       +'<div class="tao-tools inline"><button data-t="notes">Bloc-notes</button></div>'
       +'<p style="font-size:16px;">'+(item.kind==='set'
           ? 'Ces cinq figures respectent toutes une même règle. Laquelle des propositions respecte la même règle ?'
@@ -10438,21 +10624,24 @@ function runAbstractSession(mk){
       +'</div><div id="fb"></div>'
       +'<button class="btn wide hidden" id="nextBtn" style="margin-top:12px;">Suivant →</button></div>'
       +'<div class="quit-row"><button id="exitBtn">Quitter la session</button></div>';
-    document.getElementById('exitBtn').addEventListener('click',()=>goTo('numabs'));
+    document.getElementById('exitBtn').addEventListener('click',()=>quitterSession('numabs'));
     app.querySelectorAll('.tao-tools [data-t]').forEach(b=>b.addEventListener('click',()=>taoBlocNotes()));
     app.querySelectorAll('.abs-opt').forEach(b=>b.addEventListener('click',()=>submit(parseInt(b.dataset.i))));
     document.getElementById('nextBtn').addEventListener('click',()=>{
       idx++;
-      if(idx<order.length){ renderQ(); startClock(); } else { endSession(false); }
+      if(idx<series.length){ renderQ(); startClock(); } else { endSession(false); }
     });
+    sauver();
   }
-  function submit(choice){
-    if(answered) return; answered=true; clearInterval(timer);
-    const item = series[order[idx]];
+  function submit(choice, rejeu){
+    if(answered) return; answered=true; clearInterval(timer); choix = choice;
+    const item = series[idx];
     const ok = choice===view.c;
-    if(ok) score++;
-    PROGRESS.abstract.att++; if(ok) PROGRESS.abstract.cor++;
-    saveProgress(); renderStreak();
+    if(!rejeu){
+      if(ok) score++;
+      PROGRESS.abstract.att++; if(ok) PROGRESS.abstract.cor++;
+      saveProgress(); renderStreak();
+    }
     const sc = document.getElementById('sc');
     if(sc) sc.textContent = 'Score : '+score+' / '+(idx+1);
     app.querySelectorAll('.abs-opt').forEach((b,i)=>{
@@ -10461,26 +10650,28 @@ function runAbstractSession(mk){
       else if(i===choice) b.classList.add('incorrect');
     });
     const detail = item.why
-      ? '<ul class="why-list">'+view.opts.map((o,i)=>'<li><b>'+String.fromCharCode(65+i)+'.</b> '+item.why[item.opts.indexOf(o)]+'</li>').join('')+'</ul>'
+      ? '<ul class="why-list">'+view.p.map((k,i)=>'<li><b>'+String.fromCharCode(65+i)+'.</b> '+item.why[k]+'</li>').join('')+'</ul>'
       : '';
     document.getElementById('fb').innerHTML = '<div class="feedback '+(ok?'ok':'no')+'">'+(ok?'✓ Correct. ':'✗ Incorrect. ')+'La bonne réponse est '+String.fromCharCode(65+view.c)+'.<br>'+item.ex+detail+'</div>';
     document.getElementById('nextBtn').classList.remove('hidden');
+    sauver();
   }
   function endSession(timedOut){
     if(ended) return; ended=true;
-    clearInterval(timer);
-    app.innerHTML = '<div class="card session-end"><span class="eyebrow">'+(timedOut?'Temps écoulé':'Session terminée')+'</span><div class="n">'+score+'/'+order.length+'</div>'
-      +(timedOut?'<p style="color:var(--bad);">Temps imparti écoulé : '+(order.length-idx)+' série(s) non traitée(s).</p>':'')
+    clearInterval(timer); repriseFin();
+    app.innerHTML = '<div class="card session-end"><span class="eyebrow">'+(timedOut?'Temps écoulé':'Session terminée')+'</span><div class="n">'+score+'/'+series.length+'</div>'
+      +(timedOut?'<p style="color:var(--bad);">Temps imparti écoulé : '+(series.length-idx)+' série(s) non traitée(s).</p>':'')
       +'<button class="btn" id="againBtn">Refaire une session</button>'
       +'<button class="btn ghost" id="backBtn" style="margin-top:8px;">Retour</button></div>';
     document.getElementById('againBtn').addEventListener('click',()=>{
-      series=mk(count); order=series.map((_,i)=>i); idx=0; score=0; timeLeft=count*ABS_SEC; ended=false;
-      renderQ(); startClock();
+      series=mk(count); idx=0; score=0; timeLeft=series.length*ABS_SEC; ended=false;
+      renderQ(); startClock(); sessionDebut(sauver);
     });
     document.getElementById('backBtn').addEventListener('click',()=>goTo('numabs'));
   }
-  renderQ();
-  startClock();
+  renderQ(R && R.p);
+  if(R && Number.isInteger(R.choix)) submit(R.choix, true); else startClock();
+  sessionDebut(sauver);
 }
 
 /* ================= MODE EXAMEN (SIMULATION TAO) =================
@@ -10804,14 +10995,23 @@ function taoPrepare(cle, items){
   });
 }
 
-function runTAO(cfg){
+function runTAO(cfg, R){
   const app = document.getElementById('app');
   app.innerHTML = '<div id="taoRoot"></div>';
   document.body.classList.add('tao-on');
   const root = () => document.getElementById('taoRoot');
-  const parts = cfg.parties.map(p=>({...TAO_SPEC[p.cle], ...p, q:taoPrepare(p.cle, p.items), reste:p.duree||TAO_SPEC[p.cle].duree, fini:false, horsTemps:false}));
-  let ip = 0, iq = 0, timer = null, zoom = 1, elimOn = false, maskOn = false, hlOuvert = false, hlCouleur = 'jaune', gomme = false;
-  TAO_ACC = taoAccDefaut(); taoAccAppliquer();
+  /* Une reprise rend les ensembles (propositions barrées, masquées) enregistrés en tableaux. */
+  const parts = R ? R.parts.map(P=>({...P, q:P.q.map(x=>({...x, elim:new Set(x.elim||[]), mask:new Set(x.mask||[])}))}))
+    : cfg.parties.map(p=>({...TAO_SPEC[p.cle], cle:p.cle, duree:p.duree||TAO_SPEC[p.cle].duree, q:taoPrepare(p.cle, p.items), reste:p.duree||TAO_SPEC[p.cle].duree, fini:false, horsTemps:false}));
+  let ip = R ? Math.max(0, Math.min(R.ip|0, parts.length-1)) : 0, iq = R ? Math.max(0, Math.min(R.iq|0, parts[ip].q.length-1)) : 0;
+  let timer = null, zoom = R && R.zoom>0 ? R.zoom : 1, elimOn = !!(R && R.elimOn), maskOn = !!(R && R.maskOn), hlOuvert = false, hlCouleur = R && R.hlCouleur || 'jaune', gomme = false;
+  let phase = 'instr', tInstr = TAO_INSTR_SEC;
+  TAO_ACC = Object.assign(taoAccDefaut(), R && R.acc || {}); taoAccAppliquer();
+  function sauver(){
+    if(phase==='q') sauverSurlignage();
+    repriseEcrire({type:'tao', quoi:cfg.quoi, retour:cfg.retour, titre:cfg.titre, ip, iq, phase, tInstr, zoom, elimOn, maskOn, hlCouleur, acc:TAO_ACC,
+      parts:parts.map(P=>({...P, q:P.q.map(x=>({...x, elim:[...x.elim], mask:[...x.mask]}))}))});
+  }
   const fig = o => typeof o==='string' ? o : shapeSVG(o);
   const L = i => String.fromCharCode(65+i);
 
@@ -10824,10 +11024,10 @@ function runTAO(cfg){
     +'<li><b>Marquer pour révision</b> (le signet) ajoute la question à la section « Marquées » de la <b>vue d\'ensemble</b>.</li>'
     +'<li>Barre d\'outils : pièces jointes (ces instructions), guide de lecture, calculatrice (point décimal, pas de virgule), accessibilité (contraste, curseur, police et espacements), surligneur, bloc-notes, élimination et masquage des réponses, zoom. Ni papier ni stylo.</li>'
     +'<li>Ces outils ne changent que l\'affichage, jamais la note. Aucune correction pendant l\'épreuve ; à la fin du temps, la partie est soumise automatiquement.</li></ul>';
-  function instructions(){
-    stop();
+  function instructions(t0){
+    stop(); phase = 'instr';
     const P = parts[ip];
-    let t = TAO_INSTR_SEC;
+    let t = tInstr = t0>0 && t0<=TAO_INSTR_SEC ? t0 : TAO_INSTR_SEC;
     root().innerHTML = '<div class="tao tao-instr"><div class="card">'
       +'<span class="eyebrow">'+cfg.titre+' · partie '+(ip+1)+' sur '+parts.length+'</span>'
       +'<h2 style="margin-top:6px;">'+P.nom+'</h2>'
@@ -10836,19 +11036,23 @@ function runTAO(cfg){
       +'<button class="btn wide" id="taoGo">Commencer maintenant</button>'
       +'<div class="quit-row"><button id="taoQuit">Quitter l\'examen</button></div>'
       +'</div></div>';
-    document.getElementById('taoGo').addEventListener('click', demarrer);
-    document.getElementById('taoQuit').addEventListener('click', ()=>{ stop(); goTo(cfg.retour); });
-    timer = ACTIVE_TIMER = setInterval(()=>{ t--; const c = document.getElementById('taoCd'); if(c) c.textContent = t; if(t<=0) demarrer(); },1000);
+    document.getElementById('taoGo').addEventListener('click', ()=>demarrer());
+    document.getElementById('taoQuit').addEventListener('click', ()=>{ stop(); quitterSession(cfg.retour); });
+    timer = ACTIVE_TIMER = setInterval(()=>{ t--; tInstr = t; const c = document.getElementById('taoCd'); if(c) c.textContent = t; if(t%5===0) sauver(); if(t<=0) demarrer(); },1000);
+    sauver();
   }
-  function demarrer(){
-    stop(); iq = 0;
+  /* garder : reprise en pleine partie, on reste sur la question enregistrée. */
+  function demarrer(garder){
+    stop(); if(!garder) iq = 0; phase = 'q';
     rendre();
     timer = ACTIVE_TIMER = setInterval(()=>{
       const P = parts[ip]; P.reste--;
       const el = document.getElementById('taoTmr');
       if(el){ el.textContent = fmtTime(P.reste); el.classList.toggle('low', P.reste<=60); }
       if(P.reste<=0){ P.horsTemps = true; soumettre(true); }
+      else if(P.reste%5===0) sauver();
     },1000);
+    sauver();
   }
   function sauverSurlignage(){
     const P = parts[ip], Q = P && P.q[iq], z = document.getElementById('taoTexte');
@@ -10942,7 +11146,7 @@ function runTAO(cfg){
     document.getElementById('taoPrev').addEventListener('click',()=>aller(iq-1));
     const nx = document.getElementById('taoNext'); if(nx) nx.addEventListener('click',()=>aller(iq+1));
     document.getElementById('taoSub').addEventListener('click',()=>confirmer());
-    document.getElementById('taoQuit').addEventListener('click',()=>dialogue('Quitter l\'examen ?','Les réponses de cette simulation seront perdues.',[['Continuer l\'examen',null],['Quitter',()=>{ stop(); goTo(cfg.retour); }]]));
+    document.getElementById('taoQuit').addEventListener('click',()=>dialogue('Quitter l\'examen ?','Les réponses de cette simulation seront perdues.',[['Continuer l\'examen',null],['Quitter',()=>{ stop(); quitterSession(cfg.retour); }]]));
     const zone = document.getElementById('taoTexte');
     zone.addEventListener('click', e=>{
       if(!gomme) return;
@@ -10988,6 +11192,7 @@ function runTAO(cfg){
     sauverSurlignage();
     iq = Math.max(0, Math.min(P.q.length-1, i));
     const y = scrollY; rendre(); if(Math.abs(scrollY-y)>2) scrollTo(0,y);
+    sauver();
   }
   function vueEnsemble(){
     const P = parts[ip];
@@ -11026,16 +11231,20 @@ function runTAO(cfg){
     const n = document.getElementById('taoNotes'); if(n) n.remove();
     const dj = document.getElementById('taoDocs'); if(dj) dj.remove();
     if(ip < parts.length-1){
-      ip++;
-      if(auto){
-        root().innerHTML = '<div class="tao tao-instr"><div class="card"><span class="eyebrow">Temps écoulé</span><h2>'+P.nom+' : partie soumise automatiquement</h2>'
-          +'<p>Comme sur TAO, la fin du temps soumet la partie. Les questions sans réponse ne rapportent rien.</p><button class="btn wide" id="taoSuite">Passer à la partie suivante</button></div></div>';
-        document.getElementById('taoSuite').addEventListener('click', instructions);
-      } else instructions();
+      ip++; iq = 0;
+      if(auto) ecranAuto(P); else instructions();
     } else resultats();
   }
-  function resultats(){
-    stop(); document.body.classList.remove('tao-on'); taoOutilsFin();
+  function ecranAuto(P){
+    stop(); phase = 'auto';
+    root().innerHTML = '<div class="tao tao-instr"><div class="card"><span class="eyebrow">Temps écoulé</span><h2>'+P.nom+' : partie soumise automatiquement</h2>'
+      +'<p>Comme sur TAO, la fin du temps soumet la partie. Les questions sans réponse ne rapportent rien.</p><button class="btn wide" id="taoSuite">Passer à la partie suivante</button></div></div>';
+    document.getElementById('taoSuite').addEventListener('click', ()=>instructions());
+    sauver();
+  }
+  /* rejeu : correction rouverte après un rechargement, rien n'est recompté. */
+  function resultats(rejeu){
+    stop(); document.body.classList.remove('tao-on'); taoOutilsFin(); phase = 'res';
     const sc = P => P.q.filter(x=>x.ans===x.c).length;
     const par = {}; parts.forEach(P=>par[P.cle] = {s:sc(P), n:P.q.length});
     let bilan = '';
@@ -11047,7 +11256,7 @@ function runTAO(cfg){
       if(par.numeric) bilan += '<li>Numérique : <b>'+par.numeric.s+'/'+par.numeric.n+'</b> (le seuil de 10/20 se calcule avec l\'abstrait)</li>';
       if(par.abstract) bilan += '<li>Abstrait : <b>'+par.abstract.s+'/'+par.abstract.n+'</b> (le seuil de 10/20 se calcule avec le numérique)</li>';
     }
-    try{
+    if(!rejeu) try{
       const h = JSON.parse(localStorage.getItem('epso-examens')||'[]');
       h.push({d:jourLocal(), t:cfg.titre, r:parts.map(P=>[P.cle, sc(P), P.q.length])});
       localStorage.setItem('epso-examens', JSON.stringify(h.slice(-30)));
@@ -11071,10 +11280,18 @@ function runTAO(cfg){
       +'<button class="btn" id="taoAgain">Refaire un examen</button><button class="btn ghost" id="taoBack" style="margin-top:8px;">Retour</button></div>'
       +'<div class="card"><h2 style="font-size:17px;">Correction détaillée</h2><p class="lede" style="font-size:14px;">Ouvre une question pour voir l\'énoncé, ta réponse et l\'explication.</p>'+revue+'</div>';
     document.getElementById('taoAgain').addEventListener('click',()=>runTAO(cfg.refaire()));
-    document.getElementById('taoBack').addEventListener('click',()=>goTo(cfg.retour));
+    document.getElementById('taoBack').addEventListener('click',()=>quitterSession(cfg.retour));
     scrollTo({top:0});
+    /* La correction reste enregistrée jusqu'à « Retour » : un rechargement pendant
+       la lecture la rouvre. Ce n'est plus une session en cours : le geste retour
+       n'est plus intercepté. */
+    sauver(); REPRISE_SAUVER = null;
   }
-  instructions();
+  if(R && R.phase==='res'){ resultats(true); return; }
+  if(R && R.phase==='q') demarrer(true);
+  else if(R && R.phase==='auto' && ip>0) ecranAuto(parts[ip-1]);
+  else instructions(R ? R.tInstr : 0);
+  sessionDebut(sauver);
 }
 
 /* Les trois examens blancs proposés : chaque test seul, ou la partie 1 entière. */
@@ -11084,7 +11301,7 @@ function examenTAO(quoi, retour){
   if(quoi==='numeric' || quoi==='partie1') parties.push({cle:'numeric', items: mkNumericExam(10)});
   if(quoi==='abstract' || quoi==='partie1') parties.push({cle:'abstract', items: mkAbsExam(10)});
   const titres = {verbal:'Examen blanc · verbal', numeric:'Examen blanc · numérique', abstract:'Examen blanc · abstrait', partie1:'Examen blanc · partie 1 complète'};
-  return {titre:titres[quoi], parties, retour, refaire:()=>examenTAO(quoi, retour)};
+  return {quoi, titre:titres[quoi], parties, retour, refaire:()=>examenTAO(quoi, retour)};
 }
 
 /* ================= PARTIE 2 · VERSION ANGLAISE =================
@@ -11818,7 +12035,7 @@ function renderEuKnow(){
   <button class="btn wide" id="startQuiz" style="margin-top:6px;">Passer au quiz (${Math.min(EU_COUNT, EU_QUIZ.length)} questions tirées de ${EU_QUIZ.length} · 40 min au total)</button>`;
   renderKbList(document.getElementById('kbList'), EU_KNOWLEDGE, 'kbb', 'cours');
   bindP2Lang();
-  document.getElementById('startQuiz').addEventListener('click',()=>runQCMSession(p2Bank(EU_QUIZ, EU_QUIZ_EN),'euknow',EU_SEC,'Connaissances UE','Test 3','euknow',EU_COUNT,{lang:P2_LANG}));
+  document.getElementById('startQuiz').addEventListener('click',()=>runQCMSession(p2Bank(EU_QUIZ, EU_QUIZ_EN),'euknow',EU_SEC,'Connaissances UE','Test 3','euknow',EU_COUNT,{lang:P2_LANG, source:'eu'}));
 }
 
 /* ================= NUMÉRIQUES ================= */
@@ -11851,14 +12068,22 @@ function renderDigital(){
     <button class="btn wide" id="startQuiz">Passer au quiz (${Math.min(DIG_COUNT, DIGITAL_QUIZ.length)} questions · ${fmtTime(Math.min(DIG_COUNT, DIGITAL_QUIZ.length)*DIG_SEC)} au total)</button>
   </div>`;
   bindP2Lang();
-  document.getElementById('startQuiz').addEventListener('click',()=>runQCMSession(p2Bank(DIGITAL_QUIZ, DIGITAL_QUIZ_EN),'digital',DIG_SEC,'Compétences numériques','Test 4','digital',DIG_COUNT,{lang:P2_LANG}));
+  document.getElementById('startQuiz').addEventListener('click',()=>runQCMSession(p2Bank(DIGITAL_QUIZ, DIGITAL_QUIZ_EN),'digital',DIG_SEC,'Compétences numériques','Test 4','digital',DIG_COUNT,{lang:P2_LANG, source:'dg'}));
 }
 
 /* ================= EUFTE ================= */
 function renderEufte(){
   const app = document.getElementById('app');
-  let taskIdx = Math.floor(Math.random()*EUFTE_TASKS.length);
-  let seconds = 40*60, timer=null, running=false, finished=false;
+  /* Sujet, chrono et grille cochée survivent à un rechargement ; le chrono est en
+     pause tant que l'onglet n'est pas affiché. */
+  let E = {};
+  try{ E = JSON.parse(localStorage.getItem('epso-eufte-etat')||'{}') || {}; }catch(e){}
+  let taskIdx = Number.isInteger(E.taskIdx) && E.taskIdx>=0 && E.taskIdx<EUFTE_TASKS.length ? E.taskIdx : Math.floor(Math.random()*EUFTE_TASKS.length);
+  let seconds = Number.isFinite(E.seconds) && E.seconds>=0 && E.seconds<=40*60 ? E.seconds : 40*60, timer=null, running=false, finished=false;
+  const sauverEtat = ()=>{
+    const chk = [...document.querySelectorAll('#app input[id^="chk"]')].map(c=>c.checked);
+    try{ localStorage.setItem('epso-eufte-etat', JSON.stringify({taskIdx, seconds, running, chk})); }catch(e){}
+  };
   async function loadDraft(){
     try{ const r = await window.storage.get('epso-eufte-draft'); return r&&r.value?r.value:''; }catch(e){ return ''; }
   }
@@ -11954,9 +12179,11 @@ function renderEufte(){
     bindP2Lang(showTask);
     document.getElementById('newTask').addEventListener('click',()=>{
       let n; do{ n=Math.floor(Math.random()*EUFTE_TASKS.length); }while(n===taskIdx && EUFTE_TASKS.length>1);
-      taskIdx=n; showTask();
+      taskIdx=n; showTask(); sauverEtat();
     });
     showTask();
+    if(Array.isArray(E.chk)) E.chk.forEach((v,i)=>{ const c = document.getElementById('chk'+i); if(c) c.checked = !!v; });
+    app.querySelectorAll('input[id^="chk"]').forEach(c=>c.addEventListener('change', sauverEtat));
 
     const area = document.getElementById('essayArea');
     /* Le brouillon est posé comme VALEUR, jamais interpolé dans le balisage :
@@ -11971,17 +12198,23 @@ function renderEufte(){
     const timerDisp = document.getElementById('timerDisp');
     function tick(){
       seconds--; timerDisp.textContent = fmtTime(seconds);
-      if(seconds<=0){ clearInterval(timer); running=false; }
+      if(seconds<=0){ clearInterval(timer); running=false; sauverEtat(); }
+      else if(seconds%5===0) sauverEtat();
     }
-    document.getElementById('startTimer').addEventListener('click',()=>{
-      if(running) return; running=true; clearInterval(timer); timer=ACTIVE_TIMER=setInterval(tick,1000);
-    });
+    const lancer = ()=>{ if(running) return; running=true; clearInterval(timer); timer=ACTIVE_TIMER=setInterval(tick,1000); sauverEtat(); };
+    document.getElementById('startTimer').addEventListener('click', lancer);
     document.getElementById('resetTimer').addEventListener('click',()=>{
-      clearInterval(timer); running=false; seconds=40*60; timerDisp.textContent='40:00';
+      clearInterval(timer); running=false; seconds=40*60; timerDisp.textContent='40:00'; sauverEtat();
     });
+    timerDisp.textContent = fmtTime(seconds);
+    ONGLET_SAUVER = sauverEtat;
+    if(E.running && seconds>0) lancer();
     document.getElementById('finishBtn').addEventListener('click',()=>{
       if(finished) return; finished=true;
-      clearInterval(timer);
+      clearInterval(timer); running=false;
+      /* La prochaine visite repart d'un chrono plein et d'une grille vierge. */
+      ONGLET_SAUVER = null;
+      try{ localStorage.setItem('epso-eufte-etat', JSON.stringify({taskIdx, seconds:40*60, running:false, chk:[]})); }catch(e){}
       PROGRESS.eufte.sessions++; saveProgress();
       /* Un état affiché vaut mieux qu'une alerte à congédier : la confirmation
          reste lisible pendant qu'on referme la session. */
@@ -12218,6 +12451,25 @@ function renderParams(){
   </div>
 
   <div class="card">
+    <div class="section-title"><h2>Hors connexion et reprise</h2><span class="eyebrow off-etat" id="offEtat">vérification…</span></div>
+    <p class="lede" style="font-size:14.5px;">Toute l'application tient dans une seule page : cours, textes, figures, tableaux,
+      questions générées, examens blancs et outils TAO. Après une ouverture avec connexion, une copie reste sur l'appareil :
+      l'app s'ouvre et fonctionne entièrement sans réseau, en avion par exemple, sans limite de durée. Elle se met à jour
+      d'elle-même à la prochaine ouverture connectée.</p>
+    <ul class="off-liste">
+      <li><b>Avant de partir</b> : ouvre l'app une fois avec connexion et vérifie ci-dessus « prête hors connexion ».
+        Pour l'ouvrir d'un geste, ajoute-la à l'écran d'accueil (menu du navigateur, « Ajouter à l'écran d'accueil »).</li>
+      <li><b>Session interrompue</b> : un rafraîchissement, un retour arrière ou la fermeture de l'onglet ne font rien perdre.
+        La session reprend à la même question, avec le même temps restant ; le temps passé hors de l'app ne compte pas.
+        Pendant une session, le geste retour est ignoré : on en sort avec « Quitter ». Le geste « tirer vers le bas pour
+        rafraîchir » est désactivé dans l'app.</li>
+      <li><b>Lecture audio</b> : sans réseau, seules les voix installées sur l'appareil parlent. Les voix « Online »,
+        « Natural » ou « Google » de Chrome sur ordinateur passent par Internet ; sur Android, télécharge les voix française
+        et anglaise dans les réglages de synthèse vocale du téléphone.</li>
+    </ul>
+  </div>
+
+  <div class="card">
     <div class="section-title"><h2>Progression</h2></div>
     <div class="set-row">
       <div class="set-label"><b>Réinitialiser les scores</b>
@@ -12235,6 +12487,7 @@ function renderParams(){
   document.querySelectorAll('#themeSeg button').forEach(b=>b.addEventListener('click',()=>{
     applyTheme(b.dataset.th); renderParams();
   }));
+  majHorsLigne();
 
   if(TTS_SUPPORT){
     const sel = document.getElementById('ttsVoiceSel');
@@ -12296,8 +12549,60 @@ const RENDERERS = {
 };
 /* Quoi qu'il arrive en amont, l'interface se dessine : une exception silencieuse
    laisserait l'utilisateur devant une page blanche sans recours. */
+/* Au chargement : une session interrompue par un rafraîchissement, un retour ou
+   la fermeture de l'onglet reprend d'elle-même ; sinon on rouvre le dernier
+   onglet consulté, à la même hauteur de page. */
+function demarrerApp(){
+  try{ history.scrollRestoration = 'manual'; }catch(e){}
+  let onglet = 'dashboard', pos = null;
+  try{ const s = history.state; if(s && s.epso && RENDERERS[s.onglet]) onglet = s.onglet; }catch(e){}
+  try{ pos = JSON.parse(sessionStorage.getItem('epso-pos')||'null'); }catch(e){}
+  if(onglet==='dashboard' && pos && RENDERERS[pos.onglet]) onglet = pos.onglet;
+  try{ if(!(history.state && history.state.epso)) history.replaceState({epso:1, onglet}, ''); }catch(e){}
+  renderTabs(); syncHeaderH();
+  const r = repriseLire();
+  if(r && !r.suspendue && Date.now()-r.t < REPRISE_AUTO_H*3600000){
+    if(reprendre(r)){ toast(r.type==='tao' && r.phase==='res' ? 'Correction rouverte là où tu l\'avais laissée.' : 'Session reprise là où tu l\'avais laissée.'); return; }
+  }
+  CURRENT = onglet; renderTabs();
+  RENDERERS[onglet](); repriseBandeau(); ttsSyncCours(); ttsPaint();
+  if(pos && pos.onglet===onglet && pos.y>0){ const y = pos.y; requestAnimationFrame(()=>scrollTo(0,y)); setTimeout(()=>scrollTo(0,y), 300); }
+}
 loadProgress().then(ttsInit).catch(e=>{ try{ console.error(e); }catch(_){} })
-  .then(()=>{ renderTabs(); syncHeaderH(); renderDashboard(); });
+  .then(()=>{ try{ demarrerApp(); }catch(e){ try{ console.error(e); }catch(_){} renderTabs(); syncHeaderH(); renderDashboard(); } });
+
+/* ================= HORS CONNEXION =================
+   Toute l'application tient dans cette page : textes, figures, questions
+   générées, outils TAO. Le Service Worker (sw.js) en garde une copie sur
+   l'appareil ; elle s'ouvre alors sans réseau, en avion par exemple, et se met à
+   jour à la prochaine ouverture connectée. Rien à faire en local (file://). */
+const HORS_LIGNE_OK = 'serviceWorker' in navigator && /^https?:$/.test(location.protocol);
+async function horsLigneEtat(){
+  if(!HORS_LIGNE_OK || !('caches' in window)) return 'indisponible';
+  try{
+    const u = new URL('epso_ad5_prep.html', location.href);
+    return await caches.match(u.origin+u.pathname) ? 'prete' : 'en-cours';
+  }catch(e){ return 'en-cours'; }
+}
+if(HORS_LIGNE_OK){
+  const premiere = !navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(async ()=>{
+    for(let k=0; k<20 && await horsLigneEtat()!=='prete'; k++) await new Promise(ok=>setTimeout(ok, 500));
+    let dit = false; try{ dit = localStorage.getItem('epso-hors-ligne')==='1'; }catch(e){}
+    if(premiere && !dit && await horsLigneEtat()==='prete'){
+      try{ localStorage.setItem('epso-hors-ligne','1'); }catch(e){}
+      toast('Application enregistrée sur cet appareil : elle fonctionne désormais aussi sans connexion.');
+    }
+    if(CURRENT==='params') majHorsLigne();
+  }).catch(e=>{ try{ console.warn(e); }catch(_){} });
+}
+addEventListener('offline', ()=>toast('Hors connexion : l\'application continue de fonctionner normalement.'));
+async function majHorsLigne(){
+  const el = document.getElementById('offEtat'); if(!el) return;
+  const e = await horsLigneEtat();
+  el.textContent = e==='prete' ? '✓ prête hors connexion' : e==='en-cours' ? 'copie en cours…' : 'disponible une fois en ligne';
+  el.classList.toggle('ok', e==='prete');
+}
 </script>
 </body>
 </html>

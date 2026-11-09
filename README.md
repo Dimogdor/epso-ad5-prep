@@ -13,11 +13,11 @@ Fichier HTML unique, JavaScript vanilla, aucune dépendance, aucun build, aucun 
 - **EUFTE** · six consignes au format réel, avec consigne et document source en anglais ou en français, chacune avec une correction visant le haut de la grille et une explication critère par critère sur les cinq « anchors » publiés par EPSO. La méthode explique comment préparer la documentation avant l'épreuve et rédiger pour une lecture rapide.
 - **Cours** · 31 sections de référence, 169 fiches thématiques et un glossaire repliable de 59 sigles développés puis expliqués. Chaque section est écoutable sur place.
 - **Le concours** · modalités, calendrier, choix des deux langues, taux de réussite, dix règles stratégiques et plan de préparation en deux parties. Une partie « Après la liste de réserve » prépare les entretiens de recrutement : les huit compétences générales, la méthode STAR, la motivation, des questions types et l'entretien à distance. Huit zones « Mes exemples STAR » gardent tes brouillons sur l'appareil.
-- **Paramètres** · thème, réglages de lecture audio, file d'attente, diagnostic vocal, réinitialisation.
+- **Paramètres** · thème, réglages de lecture audio, file d'attente, diagnostic vocal, état du mode hors connexion, réinitialisation.
 
 Les tests 3 à 5 se passent en Langue 2 : un sélecteur « English / Français » sur chacun de ces onglets bascule les questions, les explications et les sujets EUFTE. L'anglais est proposé par défaut, et le choix est mémorisé.
 
-Dans les trois moteurs de session, l'ordre des options est permuté à l'affichage : la bonne réponse ne reste jamais à la même place. En numérique, « Aucune de ces réponses » et « Impossible à déterminer avec ces données » restent épinglées en dernière position, comme au concours. Toutes les valeurs proposées ont le même nombre de décimales, et aucune ne diffère de la bonne réponse d'un simple arrondi.
+Dans tous les moteurs de session, l'ordre des options est permuté à l'affichage : la bonne réponse ne reste jamais à la même place. En numérique, « Aucune de ces réponses » et « Impossible à déterminer avec ces données » restent épinglées en dernière position, comme au concours. Toutes les valeurs proposées ont le même nombre de décimales, et aucune ne diffère de la bonne réponse d'un simple arrondi.
 
 ## Sources
 
@@ -31,8 +31,25 @@ La synthèse est celle du système (API `speechSynthesis`) : aucun texte n'est e
 
 Un diagnostic intégré teste la voix et renvoie vers l'installation d'un moteur vocal quand l'appareil n'en a pas. Si une voix est acceptée sans rien produire, l'app bascule seule sur la suivante.
 
+## Reprise de session
+
+Chaque session (verbal, numérique, abstrait, méga-révision, quiz UE et numériques, examen blanc TAO) s'enregistre sur l'appareil à chaque écran, à chaque réponse et toutes les cinq secondes de chrono. Après un rafraîchissement, un retour arrière ou la fermeture de l'onglet, elle reprend d'elle-même à la même question : mêmes questions, même ordre des options, réponse et correction déjà affichées, temps restant. Une réponse déjà donnée n'est jamais comptée deux fois. Le temps passé hors de l'app ne compte pas.
+
+- Pendant une session, le geste retour est ignoré et un message l'explique ; on sort avec « Quitter ». Hors session, il ramène à l'onglet précédent.
+- Le geste « tirer vers le bas pour rafraîchir » est désactivé.
+- Changer d'onglet en pleine session la suspend : un bandeau propose « Reprendre » ou « Abandonner ».
+- Dans l'examen blanc, la reprise garde aussi la partie en cours, les signets, les propositions barrées ou masquées, le surlignage, le zoom et les réglages d'accessibilité. La correction finale reste consultable après un rafraîchissement, jusqu'à « Retour ».
+- L'EUFTE garde son sujet, son chrono et la grille d'auto-évaluation. Le brouillon était déjà enregistré.
+- Hors session, un rafraîchissement rouvre le dernier onglet à la même hauteur de page.
+
+## Hors connexion
+
+Tout le contenu tient dans `epso_ad5_prep.html` : textes, figures SVG, tableaux, questions générées et outils TAO. Il n'y a aucune ressource externe. Le Service Worker `sw.js` en garde une copie sur l'appareil dès la première visite. L'app s'ouvre et fonctionne alors entièrement sans réseau, en avion par exemple, sans limite de durée.
+
+En ligne, la page est d'abord demandée au réseau, pour recevoir les mises à jour. La copie locale prend le relais si le réseau échoue ou tarde plus de 3,5 secondes. L'onglet Paramètres indique « prête hors connexion » une fois la copie faite. Sans réseau, la lecture audio n'utilise que les voix installées sur l'appareil.
+
 ## Utilisation
 
 Ouvrir `epso_ad5_prep.html` dans un navigateur. La progression est enregistrée localement, sans compte ni serveur. Thème clair, sombre ou automatique.
 
-Si le dépôt est publié via GitHub Pages, l'app est directement accessible à l'URL de la Page.
+Si le dépôt est publié via GitHub Pages, l'app est directement accessible à l'URL de la Page. Le mode hors connexion demande une adresse http(s) : il n'est pas actif en ouvrant le fichier en local.
