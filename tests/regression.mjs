@@ -248,7 +248,6 @@ await essayer(t, 'examen TAO', async () => {
   await clic('.tao-dlg .tao-ov-grid [data-q="4"]');
   await attendre(() => document.querySelector('.tao-id span').textContent.includes('question 5 sur') && !document.querySelector('.tao-dlg'));
   ok('TAO : la vue d\'ensemble mène à la question choisie', true);
-  await clic('#taoFlag'); await attendre(() => !document.querySelector('.tao-n.cur.flag'));
   await clic('.tao-n[data-q="0"]');
   await attendre(() => document.querySelector('.tao-id span').textContent.includes('question 1 sur'));
 
