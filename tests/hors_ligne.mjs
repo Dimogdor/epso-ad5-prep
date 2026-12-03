@@ -1,13 +1,33 @@
-import { chromium, devices } from '/opt/node22/lib/node_modules/playwright/index.mjs';
-const BASE = process.argv[2] || 'http://localhost:8765/';
-const b = await chromium.launch();
-const res = []; const ok = (n, c, x) => res.push([!!c, n, x]);
-const ctx = await b.newContext({...devices['Pixel 7']});
-const p = await ctx.newPage(); const errs = [];
-p.on('pageerror', e=>errs.push(e.message)); p.on('console', m=>{ if(m.type()==='error') errs.push(m.text()); });
-const E = (f, a) => p.evaluate(f, a);
-const W = ms => p.waitForTimeout(ms);
+/* Hors connexion : Service Worker, cache, rechargement et usage de l'app sans réseau.
+   Démarre lui-même un serveur HTTP local (python3 -m http.server) sur un port libre,
+   à la racine du dépôt, et l'arrête à la fin, même en cas d'échec. */
+import { lancer, ouvrir, suite, RACINE } from './lib.mjs';
+import { spawn } from 'child_process';
+import net from 'net';
 
+const portLibre = () => new Promise((res, rej) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); s.on('error', rej); });
+const port = await portLibre();
+const srv = spawn('python3', ['-m', 'http.server', String(port), '--bind', '127.0.0.1'], { cwd: RACINE, stdio: 'ignore' });
+const arreter = () => { try { srv.kill('SIGKILL'); } catch (e) {} };
+process.on('exit', arreter);
+const BASE = 'http://127.0.0.1:' + port + '/';
+let b;
+try {
+  const prete = async () => { for (let i = 0; i < 100; i++) { try { const r = await fetch(BASE); if (r.ok) return; } catch (e) {} await new Promise(r => setTimeout(r, 100)); } throw new Error('serveur HTTP non démarré'); };
+  await prete();
+  b = await lancer();
+  const t = suite('hors connexion');
+  const ok = t.ok;
+  const { ctx, p, errs, E, W } = await ouvrir(b, { device: 'Pixel 7', aller: false });
+  await main(t, ok, ctx, p, errs, E, W);
+  await t.finir(b);
+} catch (e) {
+  console.log('✗ erreur du script : ' + e.message);
+  process.exitCode = 1;
+  try { if (b) await b.close(); } catch (e2) {}
+} finally { arreter(); }
+
+async function main(t, ok, ctx, p, errs, E, W) {
 // Première visite par l'adresse racine, comme depuis le lien GitHub Pages
 await p.goto(BASE); await W(1500);
 ok('la racine redirige vers l\'application', /epso_ad5_prep\.html$/.test(p.url()), p.url());
@@ -47,5 +67,4 @@ ok('hors connexion : un nouvel onglet ouvert sur la racine affiche l\'app', awai
 await p2.close();
 await ctx.setOffline(false);
 ok('aucune erreur JS', !errs.length, errs.join(' | '));
-let n=0; res.forEach(([o,t,x])=>{ if(o) n++; console.log((o?'✓ ':'✗ ')+t+(x!==undefined&&!o?'  → '+x:'')); }); console.log(n+' / '+res.length);
-await b.close();
+}
