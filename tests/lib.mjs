@@ -59,5 +59,6 @@ export function suite(titre) {
 
 /* Exécute une étape ; une exception compte comme un échec au lieu d'arrêter le script. */
 export async function essayer(t, nom, f) {
-  try { await f(); } catch (e) { t.ok(nom + ' (exception)', false, e.message.split('\n')[0]); }
+  try { await f(); } catch (e) { const l = (String(e.stack).match(/tests\/[\w.]+:\d+/g) || []).find(x => !x.startsWith('tests/lib.mjs')) || '';
+    t.ok(nom + ' (exception)', false, e.message.split('\n')[0] + ' @ ' + l); }
 }
