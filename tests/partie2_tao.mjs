@@ -91,7 +91,7 @@ const motsDe = k => Array.from({ length: k }, (_, i) => 'mot' + i).join(' ');
   check('3. 30 corrections', await n(p, '.tao-rev') === 30);
   check('3. explication en anglais balisée', await p.evaluate(() => !!document.querySelector('.tao-rev .qcm-question[lang="en"]')));
   const pr = await lire(p, 'epso-progress');
-  check('3. epso-progress euknow.att = 30', pr && pr.euknow.att === 30, pr && pr.euknow);
+  check('3. epso-progress : seules les 2 questions vues comptent (euknow.att = 2)', pr && pr.euknow.att === 2, pr && pr.euknow);
   const h = await dernierHisto(p);
   check('3. historique euknow', h && h.q === 'euknow' && h.r.length === 1 && h.r[0][0] === 'euknow' && h.r[0][2] === 30 && Number.isInteger(h.r[0][1]), h);
   await sansErreur('UE', c);
@@ -108,7 +108,7 @@ const motsDe = k => Array.from({ length: k }, (_, i) => 'mot' + i).join(' ');
   const bil = await txt(p, '.tao-bilan');
   check('4. seuil 20/40', /\/40/.test(bil) && /20\/40/.test(bil), bil);
   const pr = await lire(p, 'epso-progress');
-  check('4. digital.att = 40', pr.digital.att === 40);
+  check('4. soumission immédiate : seule la question affichée compte (digital.att = 1)', pr.digital.att === 1, pr.digital);
   await sansErreur('numériques', c);
 }
 /* 5 : EUFTE */

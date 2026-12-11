@@ -11238,7 +11238,7 @@ function runTAO(cfg, R){
     const nx = document.getElementById('taoNext'); if(nx) nx.addEventListener('click',()=>aller(iq+1));
     document.getElementById('taoSub').addEventListener('click',()=>confirmer());
     document.getElementById('taoQuit').addEventListener('click',()=>dialogue('Quitter l\'examen ?',P.cle==='eufte' ? 'Ton texte ('+p2xMots(Q.txt)+' mot'+(p2xMots(Q.txt)>1?'s':'')+') sera perdu.' : 'Les réponses de cette simulation seront perdues.',[['Continuer l\'examen',null],['Quitter',()=>{ stop(); quitterSession(cfg.retour); }]]));
-    if(P.cle==='eufte') taoEufteLier(Q, ()=>{ clearTimeout(tSaisie); tSaisie = setTimeout(()=>{ if(phase==='q') sauver(); }, 800); }, foc);
+    if(P.cle==='eufte') taoEufteLier(Q, ()=>{ clearTimeout(tSaisie); tSaisie = setTimeout(()=>{ if(phase==='q' && REPRISE_SAUVER===sauver) sauver(); }, 800); }, foc);
     const zone = document.getElementById('taoTexte');
     zone.addEventListener('click', e=>{
       if(!gomme) return;
@@ -11325,7 +11325,10 @@ function runTAO(cfg, R){
     P.fini = true;
     if(P.cle==='eufte'){ if(p2xMots(P.q[0].txt)) PROGRESS.eufte.sessions++; }
     else {
-      P.q.forEach(x=>{ const st = PROGRESS[x.cle]; if(st){ st.att++; if(x.ans===x.c) st.cor++; } });
+      /* Partie 2 : ces statistiques sont aussi alimentées question par question par les
+         quiz ; une question jamais affichée faute de temps n'y compte pas. */
+      const p2 = P.cle==='euknow' || P.cle==='digital';
+      P.q.forEach(x=>{ const st = PROGRESS[x.cle]; if(st && (!p2 || x.ans!==null || x.vu)){ st.att++; if(x.ans===x.c) st.cor++; } });
       if(P.cle==='euknow' || P.cle==='digital') P.q.forEach(x=>{ if(x.ans!==null || x.vu){ try{ if(typeof carnetNoter==='function') carnetNoter(x.src && x.src.k, x.ans===x.c); }catch(e){} } });
     }
     saveProgress(); renderStreak();

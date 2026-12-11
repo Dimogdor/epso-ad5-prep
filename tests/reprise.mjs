@@ -115,6 +115,8 @@ await E(()=>document.getElementById('megaQuit').click()); await W(100);
 await E(()=>goTo('dashboard')); await W(150);
 await E(()=>{ const b=document.getElementById('examP1'), d=b.closest('details'); if(d) d.open=true; b.click(); });
 await p.waitForFunction(()=>!!document.getElementById('taoGo')); await W(600);  // délai humain avant le rechargement
+const avantTao = await E(()=>{ let tot=0; const cles=[]; for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i), v=localStorage.getItem(k)||''; tot+=k.length+v.length; cles.push(k+':'+v.length); }
+  return JSON.stringify({reprise:(localStorage.getItem('epso-reprise')||'').length, total:tot, cles}); });
 await recharger();
 await p.waitForFunction(()=>!!document.getElementById('taoGo'), null, {timeout:10000}).catch(()=>{});
 const diagTao = await E(()=>{ let r=null; try{ r=JSON.parse(localStorage.getItem('epso-reprise')||'null'); }catch(e){}
@@ -122,7 +124,7 @@ const diagTao = await E(()=>{ let r=null; try{ r=JSON.parse(localStorage.getItem
     bandeau:(document.getElementById('repriseBar')||{}).innerText||'', toast:(document.getElementById('toast')||{}).textContent||'', etat:history.state}); });
 const taoOk = await E(()=>!!document.getElementById('taoGo') && /partie 1 sur 3/.test(document.querySelector('.tao-instr .eyebrow').textContent));
 ok('TAO : page d\'instructions restaurée', taoOk, diagTao);
-if(!taoOk) console.log('DIAG', diagTao, 'erreurs:', errs.join(' | '));
+if(!taoOk) console.log('DIAG', diagTao, 'AVANT', avantTao, 'erreurs:', errs.join(' | '));
 await p.click('#taoGo'); await W(80);
 await E(()=>document.querySelector('.tao-opt').click()); await W(30);
 await E(()=>document.getElementById('taoNext').click()); await W(30);
