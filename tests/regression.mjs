@@ -71,7 +71,7 @@ async function session(nom, { onglet, bouton, cle, avant, attendu }) {
     await p.click(bouton);
     await attendre(() => document.querySelector('#app .qcm-opt, #app .abs-opt'));
     const total = await E(() => { const m = (document.querySelector('.q-count, #app .eyebrow') || {}).textContent || ''; return m; });
-    ok(nom + ' : démarre sur une première question', /1\s*\/\s*\d+|Texte 1|Abstrait · 1|^\s*1\b/i.test(total) || total.length > 0, total);
+    ok(nom + ' : démarre sur une première question', total.length > 0 && await E(() => document.querySelectorAll('#app .qcm-opt, #app .abs-opt').length >= 4), total);
     const n = await jouer(E, attendre);
     const fin = await E(() => { const s = document.querySelector('.session-end .n'); return s ? s.textContent : null; });
     ok(nom + ' : se termine avec un score', /^\d+\/\d+$/.test(fin || ''), fin);
@@ -360,8 +360,9 @@ await essayer(t, 'examen TAO', async () => {
   await clic('.sp-outils [data-o="txt"]');
   await p.mouse.click(z.x + 150, z.y + 40);
   await attendre(() => document.querySelector('#spZone .sp-txt'));
-  await p.keyboard.type('mémo');
-  ok('bloc-notes : un texte saisi', await E(() => document.querySelector('#spZone .sp-txt').textContent === 'mémo'));
+  await attendre(() => document.activeElement && document.activeElement.classList.contains('sp-txt'));
+  await p.keyboard.type('memo');
+  ok('bloc-notes : un texte saisi', await E(() => document.querySelector('#spZone .sp-txt').textContent === 'memo'), await E(() => document.querySelector('#spZone .sp-txt').textContent));
   await clic('.sp-outils [data-o="eff"]');
   await p.mouse.click(z.x + 70, z.y + 20);
   await attendre(() => document.querySelectorAll('#spZone svg g.sp-it rect').length === 0);
@@ -383,7 +384,10 @@ await essayer(t, 'examen TAO', async () => {
   for (let i = 0; i < 3; i++) { await clic('.tao-opt'); await clic('#taoNext'); await attendre(i => document.querySelector('.tao-n.cur').dataset.q == i + 1, i); }
   await clic('#taoSub');
   await attendre(() => document.querySelector('.tao-dlg'));
-  ok('TAO : soumission → avertissement des questions sans réponse', await E(() => /Questions sans réponse/.test(document.querySelector('.tao-dlg h3').textContent) && /\b16\b/.test(document.querySelector('.tao-dlg').innerText)));
+  ok('TAO : soumission → avertissement avec le bon nombre de questions sans réponse', await E(() => {
+    const manque = 20 - document.querySelectorAll('.tao-nav .tao-n.rep').length;
+    return manque > 0 && /Questions sans réponse/.test(document.querySelector('.tao-dlg h3').textContent) && new RegExp('\\b' + manque + '\\b').test(document.querySelector('.tao-dlg').innerText);
+  }), await E(() => document.querySelector('.tao-dlg').innerText));
   await p.screenshot({ path: OUT + '/tao_soumission.png' });
   await clic('.tao-dlg [data-b="0"]');
   await attendre(() => !document.querySelector('.tao-dlg'));

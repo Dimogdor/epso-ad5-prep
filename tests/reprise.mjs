@@ -6,7 +6,7 @@ const b = await lancer();
 const t = suite('reprise');
 const ok = t.ok;
 const { ctx, p, errs, E, W } = await ouvrir(b, { device: 'Pixel 7', aller: false });
-const recharger = async () => { await p.reload(); await W(500); };
+const recharger = async () => { await p.reload(); await p.waitForFunction(()=>typeof goTo==='function' && document.getElementById('tabNav').children.length>0, null, {timeout:10000}); await W(500); };
 const etatQ = () => E(()=>({
   q: (document.querySelector('.qcm-question, .passage-box')||{}).innerText,
   opts: [...document.querySelectorAll('#opts .qcm-opt, #absOpts .abs-opt')].map(b=>b.innerHTML).join('|'),
@@ -115,6 +115,7 @@ await E(()=>document.getElementById('megaQuit').click()); await W(100);
 await E(()=>goTo('dashboard')); await W(150);
 await p.click('#examP1'); await W(150);
 await recharger();
+await p.waitForFunction(()=>!!document.getElementById('taoGo'), null, {timeout:10000}).catch(()=>{});
 ok('TAO : page d\'instructions restaurée', await E(()=>!!document.getElementById('taoGo') && /partie 1 sur 3/.test(document.querySelector('.tao-instr .eyebrow').textContent)));
 await p.click('#taoGo'); await W(80);
 await E(()=>document.querySelector('.tao-opt').click()); await W(30);
