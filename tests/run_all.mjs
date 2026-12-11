@@ -20,7 +20,8 @@ for (const s of scripts) {
     c.on('close', res);
     c.on('error', e => { sortie += e.message; res(1); });
   });
-  const m = sortie.match(/(\d+) \/ (\d+)\s*$/m);
+  // « 43 / 45 » en fin de ligne, ou « 43/45 vérifications passées »
+  const m = sortie.match(/(\d+) ?\/ ?(\d+)(?= vérifications|\s*$)/m);
   const duree = ((Date.now() - t0) / 1000).toFixed(1);
   bilans.push({ s, code, bilan: m ? m[0].trim() : '?', duree });
   if (code !== 0) console.log('--- ' + s + ' (échec) ---\n' + sortie.trim() + '\n');
