@@ -622,6 +622,12 @@ body:has(#ttsBar:not(.hidden)) .toast{bottom:calc(96px + env(safe-area-inset-bot
   .tao-q{padding:16px 12px;}
   .tao-win{width:min(290px,94vw);}
 }
+/* ===== CARNET D'ERREURS ===== */
+.carnet-chiffres{display:flex;flex-wrap:wrap;gap:6px 18px;margin:10px 0 4px;font-size:15.5px;}
+.carnet-chiffres b{font-size:22px;font-variant-numeric:tabular-nums;letter-spacing:-.02em;}
+.carnet-btn{min-height:44px;}
+.carnet-rev{margin-top:8px;}
+.carnet-vide{font-weight:500;font-size:13.5px;color:var(--muted);margin-left:6px;}
 </style>
 </head>
 <body>
@@ -6133,6 +6139,7 @@ const EU_KNOWLEDGE = [
 ];
 
 /* ================= QUIZ UE (40) ================= */
+/* rang = identifiant du carnet : ajouter seulement en fin de tableau, ne jamais réordonner ni supprimer ; la version EN suit le même rang */
 const EU_QUIZ = [
 {q:`Qui est l'actuelle présidente de la Commission européenne ?`,opts:[`Roberta Metsola`,`Ursula von der Leyen`,`Kaja Kallas`,`Christine Lagarde`],c:1,ex:`Ursula von der Leyen, réélue le 18 juillet 2024, mandat jusqu'en 2029.`},
 {q:`Combien d'États membres compte l'Union européenne ?`,opts:[`25`,`26`,`27`,`28`],c:2,ex:`27 depuis le Brexit (2020).`},
@@ -7542,6 +7549,7 @@ const DIGITAL_CONTENT = `
 <li><b>5. Résolution de problèmes</b> · diagnostiquer un problème technique, choisir l'outil adapté à un besoin, identifier ses lacunes et se former.</li>
 </ul>
 <p><b>À réviser en plus du cadre</b> · vocabulaire bureautique en anglais (spreadsheet, cell reference, mail merge, cloud storage, version history), notions RGPD côté utilisateur (consentement, données personnelles, droit d'accès), différences entre licences Creative Commons.</p>`;
+/* rang = identifiant du carnet : ajouter seulement en fin de tableau, ne jamais réordonner ni supprimer ; la version EN suit le même rang */
 const DIGITAL_QUIZ = [
 {q:`Le cadre DigComp comprend combien de domaines de compétences ?`,opts:[`3`,`4`,`5`,`6`],c:2,ex:`Cinq domaines : information, communication, création, sécurité, résolution de problèmes.`},
 {q:`Vérifier la fiabilité d'une source en ligne avant de la citer relève de quel domaine ?`,opts:[`Communication`,`Information et données`,`Création de contenu`,`Sécurité`],c:1,ex:`Évaluer les sources = domaine 1.`},
@@ -9248,6 +9256,7 @@ const QCM_SOURCES = {
   numWarm: ()=>mkNumericPool(),
   eu: ()=>p2Bank(EU_QUIZ, EU_QUIZ_EN),
   dg: ()=>p2Bank(DIGITAL_QUIZ, DIGITAL_QUIZ_EN),
+  carnet: ()=>carnetSerie('jour'), carnetEu: ()=>carnetSerie('eu'), carnetDg: ()=>carnetSerie('dg'),
 };
 function reprendre(r){
   if(!r){ repriseBandeau(); return false; }
@@ -9257,7 +9266,7 @@ function reprendre(r){
     if(r.type==='qcm'){
       const src = QCM_SOURCES[r.source];
       runQCMSession(src ? src() : r.items, r.statKey, r.secPerQ, r.title, r.ep, r.backTo, r.items.length,
-        {ordered:r.ordered, lang:r.lang, source:r.source, regen: r.source==='numExam' ? src : null}, r);
+        {ordered:r.ordered, lang:r.lang, source:r.source, regen: (r.source==='numExam' || /^carnet/.test(r.source||'')) ? src : null}, r);
     }
     else if(r.type==='verbal') runVerbalSession(VERBAL_ALL, r);
     else if(r.type==='abs') runAbstractSession(r.mk==='exam' ? mkAbsExam : mkAbsSeries, r);
@@ -9342,6 +9351,7 @@ function renderDashboard(){
     <button class="btn ghost wide" data-goto="concours">Modalités, calendrier et stratégie →</button>
   </div>
   ${prochaineEtape()}
+  ${carteCarnet()}
 
   <div class="card">
     <span class="eyebrow">Examen blanc · mode TAO</span>
@@ -9743,7 +9753,9 @@ function runQCMSession(bank, statKey, secPerQ, title, ep, backTo, maxQ, extra, R
     const ok = choice===view.c;
     if(!rejeu){
       if(ok) score++;
-      PROGRESS[statKey].att++; if(ok) PROGRESS[statKey].cor++;
+      const sk = carnetStat(item.k) || statKey;  // 'eu:' vers 'euknow', 'dg:' vers 'digital'
+      PROGRESS[sk].att++; if(ok) PROGRESS[sk].cor++;
+      carnetNoter(item.k, ok);
       saveProgress(); renderStreak();
     }
     const sc = document.getElementById('sc');
@@ -12004,6 +12016,148 @@ function bindP2Lang(onChange){
   }));
 }
 
+/* ===== CARNET D'ERREURS ET RÉVISION ESPACÉE =====
+   Chaque question des banques UE et numériques porte un identifiant « k » :
+   'eu:'+rang dans EU_QUIZ, 'dg:'+rang dans DIGITAL_QUIZ (la version anglaise suit
+   le même rang). Le carnet range chaque question répondue dans une boîte de 1 à 5
+   (méthode de Leitner) et fixe sa prochaine échéance. Tout reste dans le
+   localStorage de l'appareil : aucune requête réseau, donc utilisable hors ligne. */
+EU_QUIZ.forEach((it,i)=>{ it.k='eu:'+i; });
+DIGITAL_QUIZ.forEach((it,i)=>{ it.k='dg:'+i; });
+const CARNET_CLE = 'epso-carnet';
+const CARNET_INTERVALLES = [1,3,7,14,30];
+const CARNET_SERIE = 15;
+const CARNET_BANQUES = {eu:()=>EU_QUIZ, dg:()=>DIGITAL_QUIZ};
+const CARNET_ENG = {eu:()=>EU_QUIZ_EN, dg:()=>DIGITAL_QUIZ_EN};
+function carnetPlus(jour, n){
+  const d = new Date(jour+'T12:00:00');
+  d.setDate(d.getDate()+n);
+  return jourLocal(d);
+}
+/* Rend {banque, rang} pour une clé valide, sinon null. */
+function carnetCle(k){
+  if(typeof k!=='string') return null;
+  const m = /^(eu|dg):(\d{1,6})$/.exec(k);
+  if(!m) return null;
+  const rang = +m[2];
+  return rang < CARNET_BANQUES[m[1]]().length ? {banque:m[1], rang} : null;
+}
+function carnetStat(k){
+  const c = carnetCle(k);
+  return c ? (c.banque==='eu' ? 'euknow' : 'digital') : null;
+}
+function carnetLire(){
+  try{
+    const o = JSON.parse(localStorage.getItem(CARNET_CLE)||'null');
+    if(o && typeof o==='object' && o.q && typeof o.q==='object' && !Array.isArray(o.q)) return {v:1, q:o.q};
+  }catch(e){}
+  return {v:1, q:{}};
+}
+function carnetEcrire(c){ try{ localStorage.setItem(CARNET_CLE, JSON.stringify(c)); }catch(e){} }
+/* Enregistre une réponse. Ne lève jamais d'exception ; ignore toute clé inconnue. */
+function carnetNoter(cle, ok){
+  try{
+    if(!carnetCle(cle)) return;
+    const C = carnetLire(), J = jourLocal();
+    const x = C.q[cle] && typeof C.q[cle]==='object' ? C.q[cle] : null;
+    const n = x ? (+x.n||0)+1 : 1;
+    if(!ok){
+      C.q[cle] = {b:1, d:carnetPlus(J,1), t:J, n, e:(x ? (+x.e||0) : 0)+1, l:0};
+    }else if(x && x.t===J){
+      /* une seule promotion par jour : une erreur corrigée le jour même reste due demain */
+      C.q[cle] = Object.assign({}, x, {n, l:1});
+    }else{
+      const b = Math.min(5, (x ? (+x.b||1) : 1)+1);
+      C.q[cle] = {b, d:carnetPlus(J, CARNET_INTERVALLES[b-1]), t:J, n, e:x ? (+x.e||0) : 0, l:1};
+    }
+    carnetEcrire(C);
+  }catch(e){}
+}
+/* Entrées valides du carnet pour les banques demandées, avec leur clé. */
+function carnetEntrees(banques){
+  const C = carnetLire(), out = [];
+  Object.keys(C.q).forEach(k=>{
+    const c = carnetCle(k), x = C.q[k];
+    if(c && banques.includes(c.banque) && x && typeof x==='object') out.push({k, banque:c.banque, rang:c.rang, b:+x.b||1, d:String(x.d||''), l:x.l===0?0:1});
+  });
+  return out;
+}
+function carnetEtat(banques){
+  banques = banques || ['eu','dg'];
+  const J = jourLocal(), E = carnetEntrees(banques);
+  const total = banques.reduce((s,b)=>s+CARNET_BANQUES[b]().length, 0);
+  return {dues:E.filter(x=>x.d<=J).length, erreurs:E.filter(x=>x.l===0).length, neuves:total-E.length};
+}
+/* Clés tirées dans l'ordre : les dues, puis les jamais vues, puis les échéances les plus proches. */
+function carnetSerie(mode){
+  const banques = mode==='eu' ? ['eu'] : mode==='dg' ? ['dg'] : ['eu','dg'];
+  const J = jourLocal(), E = carnetEntrees(banques);
+  const cmp = (a,b)=>a.d<b.d ? -1 : a.d>b.d ? 1 : 0;
+  let cles = [];
+  if(mode==='eu' || mode==='dg'){
+    cles = E.filter(x=>x.l===0).sort(cmp).slice(0,20).map(x=>x.k);
+  }
+  if(!cles.length){
+    const alea = shuffle(E);
+    const dues = alea.filter(x=>x.d<=J).sort((a,b)=>cmp(a,b) || a.b-b.b);
+    cles = dues.map(x=>x.k).slice(0, CARNET_SERIE);
+    if(cles.length<CARNET_SERIE){
+      const vues = new Set(E.map(x=>x.k));
+      const listes = banques.map(b=>shuffle(CARNET_BANQUES[b]().map((_,i)=>b+':'+i).filter(k=>!vues.has(k))));
+      for(let i=0; cles.length<CARNET_SERIE && listes.some(l=>i<l.length); i++){
+        for(const l of listes){ if(i<l.length && cles.length<CARNET_SERIE) cles.push(l[i]); }
+      }
+    }
+    if(cles.length<CARNET_SERIE){
+      const pris = new Set(cles);
+      alea.filter(x=>!pris.has(x.k)).sort(cmp).forEach(x=>{ if(cles.length<CARNET_SERIE) cles.push(x.k); });
+    }
+  }
+  const bankes = {eu:p2Bank(EU_QUIZ, EU_QUIZ_EN), dg:p2Bank(DIGITAL_QUIZ, DIGITAL_QUIZ_EN)};
+  return cles.map(k=>{ const c = carnetCle(k); return bankes[c.banque][c.rang]; });
+}
+function carnetLancer(mode){
+  try{
+    const serie = carnetSerie(mode);
+    if(!serie.length) return;
+    const jour = mode!=='eu' && mode!=='dg';
+    runQCMSession(serie, mode==='dg' ? 'digital' : 'euknow', jour ? 60 : (mode==='eu' ? EU_SEC : DIG_SEC),
+      jour ? 'Quiz du jour' : mode==='eu' ? 'Mes erreurs · connaissances UE' : 'Mes erreurs · numériques',
+      jour ? 'Partie 2' : mode==='eu' ? 'Test 3' : 'Test 4', jour ? 'dashboard' : mode==='eu' ? 'euknow' : 'digital', serie.length,
+      {ordered:true, lang:P2_LANG, source:jour ? 'carnet' : mode==='eu' ? 'carnetEu' : 'carnetDg', regen:()=>carnetSerie(mode)});
+  }catch(e){ try{ console.error(e); }catch(_){} }
+}
+function carteCarnet(){
+  try{
+    const s = carnetEtat();
+    const n = Math.min(CARNET_SERIE, EU_QUIZ.length + DIGITAL_QUIZ.length);
+    return '<div class="card carnet-carte"><span class="eyebrow">Partie 2 · révision espacée</span>'
+      +'<h2 style="margin-top:6px;">Quiz du jour</h2>'
+      +'<p class="carnet-chiffres"><span><b>'+s.dues+'</b> à revoir aujourd\'hui</span><span><b>'+s.erreurs+'</b> erreurs</span><span><b>'+s.neuves+'</b> jamais vues</span></p>'
+      +'<p class="lede" style="font-size:14.5px;">Chaque question répondue entre dans le carnet : une erreur revient dès le lendemain, une bonne réponse'
+      +' revient 3, 7, 14 puis 30 jours plus tard. Le quiz du jour met d\'abord les questions échues, puis des questions nouvelles,'
+      +' en connaissances UE et en compétences numériques (langue du quiz : '+(P2_LANG==='en' ? 'anglais' : 'français')+').</p>'
+      +'<button class="btn wide carnet-btn" data-carnet="jour">Lancer le quiz du jour ('+n+' questions · '+n+' min)</button></div>';
+  }catch(e){ return ''; }
+}
+function carnetBouton(banque){
+  try{
+    const n = carnetEtat([banque]).erreurs;
+    return '<button class="btn ghost wide carnet-btn carnet-rev" data-carnet="'+banque+'"'+(n ? '' : ' disabled')+'>Revoir mes erreurs ('+n+')'
+      +(n ? '' : ' <span class="carnet-vide">aucune erreur enregistrée</span>')+'</button>';
+  }catch(e){ return ''; }
+}
+document.addEventListener('click', e=>{
+  const b = e.target && e.target.closest ? e.target.closest('[data-carnet]') : null;
+  if(b && !b.disabled) carnetLancer(b.dataset.carnet);
+  const z = e.target && e.target.closest ? e.target.closest('[data-carnet-raz]') : null;
+  if(z){
+    if(!confirm('Effacer tout le carnet d\'erreurs et les échéances de révision ?')) return;
+    try{ localStorage.removeItem(CARNET_CLE); }catch(_){}
+    toast('Carnet d\'erreurs effacé.');
+  }
+});
+
 /* ================= CONNAISSANCES UE ================= */
 function renderEuKnow(){
   const app = document.getElementById('app');
@@ -12036,6 +12190,7 @@ function renderEuKnow(){
   renderKbList(document.getElementById('kbList'), EU_KNOWLEDGE, 'kbb', 'cours');
   bindP2Lang();
   document.getElementById('startQuiz').addEventListener('click',()=>runQCMSession(p2Bank(EU_QUIZ, EU_QUIZ_EN),'euknow',EU_SEC,'Connaissances UE','Test 3','euknow',EU_COUNT,{lang:P2_LANG, source:'eu'}));
+  document.getElementById('startQuiz').insertAdjacentHTML('afterend', carnetBouton('eu'));
 }
 
 /* ================= NUMÉRIQUES ================= */
@@ -12069,6 +12224,7 @@ function renderDigital(){
   </div>`;
   bindP2Lang();
   document.getElementById('startQuiz').addEventListener('click',()=>runQCMSession(p2Bank(DIGITAL_QUIZ, DIGITAL_QUIZ_EN),'digital',DIG_SEC,'Compétences numériques','Test 4','digital',DIG_COUNT,{lang:P2_LANG, source:'dg'}));
+  document.getElementById('startQuiz').insertAdjacentHTML('afterend', carnetBouton('dg'));
 }
 
 /* ================= EUFTE ================= */
@@ -12476,6 +12632,11 @@ function renderParams(){
         <span>Efface les statistiques de tous les modules, la série de jours et les sessions EUFTE.
         Les positions de lecture audio ne sont pas touchées.</span></div>
       <button class="btn ghost danger" id="resetScores">Réinitialiser</button>
+    </div>
+    <div class="set-row">
+      <div class="set-label"><b>Effacer le carnet d'erreurs</b>
+        <span>Oublie les erreurs et les échéances de la révision espacée. Les scores ne sont pas touchés.</span></div>
+      <button class="btn ghost danger" data-carnet-raz="1">Effacer</button>
     </div>
     <div class="set-row">
       <div class="set-label"><b>Réinitialiser la lecture audio</b>
