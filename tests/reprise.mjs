@@ -1,7 +1,22 @@
-/* Reprise après rafraîchissement : sessions, examen blanc TAO, bandeau « Reprendre », geste retour. */
-import { lancer, ouvrir, suite, dossierSortie, APP_URL } from './lib.mjs';
+/* Reprise après rafraîchissement : sessions, examen blanc TAO, bandeau « Reprendre », geste retour.
+   L'app est servie en HTTP par un serveur local, comme sur GitHub Pages : en file://, Chromium
+   perd parfois au rechargement une écriture récente du localStorage (environ un passage sur
+   trois dans ce scénario), ce qui ne se produit pas en http(s). Une URL passée en argument
+   remplace le serveur local. */
+import { lancer, ouvrir, suite, dossierSortie, RACINE } from './lib.mjs';
+import { spawn } from 'child_process';
+import net from 'net';
 const OUT = dossierSortie('reprise');
-const URL = process.argv[2] || APP_URL;
+const portLibre = () => new Promise((res, rej) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); s.on('error', rej); });
+let srv = null, URL = process.argv[2];
+if (!URL) {
+  const port = await portLibre();
+  srv = spawn('python3', ['-m', 'http.server', String(port), '--bind', '127.0.0.1'], { cwd: RACINE, stdio: 'ignore' });
+  URL = 'http://127.0.0.1:' + port + '/epso_ad5_prep.html';
+  for (let i = 0; i < 50; i++) { try { const r = await fetch(URL, { method: 'HEAD' }); if (r.ok) break; } catch (e) {} await new Promise(r => setTimeout(r, 100)); }
+}
+const arreterServeur = () => { try { if (srv) srv.kill('SIGKILL'); } catch (e) {} };
+process.on('exit', arreterServeur);
 const b = await lancer();
 const t = suite('reprise');
 const ok = t.ok;
