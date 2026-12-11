@@ -598,6 +598,27 @@ body:has(#ttsBar:not(.hidden)) .toast{bottom:calc(96px + env(safe-area-inset-bot
 .tao-rev.ko summary{color:var(--bad);}
 .tao-rev.vide summary{color:var(--muted);}
 .tao-rev[open] summary{margin-bottom:10px;}
+/* Examen blanc partie 2 */
+.p2x-trio{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px;}
+.p2x-trio .btn,.p2x-carte .btn{min-height:44px;}
+.tao-eufte-src{margin-top:12px;}
+.tao-eufte-src summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center;}
+.tao-eufte-zone{margin-top:16px;}
+.tao-eufte-lab{display:block;font-weight:600;margin-bottom:6px;}
+.tao-essai{min-height:40vh;font-size:16.5px;}
+.tao-eufte-note{font-size:12.5px;}
+.tao-eufte-grille{border:1px solid var(--line);border-radius:var(--r-sm);padding:6px 14px 12px;margin:18px 0 6px;}
+.tao-eufte-grille legend{font-weight:600;padding:0 6px;}
+.tao-eufte-n{font-size:14px;color:var(--muted);margin:8px 0 0;}
+@media(min-width:900px){
+  .tao-q.tao-eufte{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start;}
+  .tao-q.tao-eufte #taoTexte{max-height:70vh;overflow:auto;}
+  .tao-q.tao-eufte .tao-eufte-zone{margin-top:0;}
+}
+@media(max-width:640px){
+  .tao:has(.tao-essai:focus) .tao-top{position:static;}
+  .p2x-trio{grid-template-columns:1fr;}
+}
 /* Méga-révision numérique */
 .mega-carte{border-color:var(--accent);}
 .mega-chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px;}
@@ -9353,6 +9374,7 @@ function renderDashboard(){
     <button class="btn wide" id="examP1">Lancer l'examen blanc complet (65 min)</button>
     ${dernierExamen()}
   </div>
+  ${carteExamenP2()}
 
   <div class="card">
     <div class="section-title"><h2>Progression</h2>
@@ -9401,7 +9423,7 @@ function renderDashboard(){
 function dernierExamen(){
   let h = [];
   try{ h = JSON.parse(localStorage.getItem('epso-examens')||'[]'); }catch(e){}
-  const d = Array.isArray(h) ? h.filter(x=>x && Array.isArray(x.r) && x.r.length===3).pop() : null;
+  const d = Array.isArray(h) ? h.filter(x=>x && Array.isArray(x.r) && ['verbal','numeric','abstract'].every(k=>x.r.some(r=>r && r[0]===k))).pop() : null;
   if(!d) return '';
   const v = d.r.find(r=>r[0]==='verbal'), n = d.r.find(r=>r[0]==='numeric'), a = d.r.find(r=>r[0]==='abstract');
   if(!v || !n || !a) return '';
@@ -10687,6 +10709,9 @@ const TAO_SPEC = {
   verbal:   {nom:'Raisonnement verbal',    n:20, duree:35*60},
   numeric:  {nom:'Raisonnement numérique', n:10, duree:20*60},
   abstract: {nom:'Raisonnement abstrait',  n:10, duree:10*60},
+  euknow:   {nom:'Connaissances de l\'UE',   n:EU_COUNT,  duree:EU_COUNT*EU_SEC},
+  digital:  {nom:'Compétences numériques', n:DIG_COUNT, duree:DIG_COUNT*DIG_SEC},
+  eufte:    {nom:'Essai EUFTE',            n:1,         duree:40*60},
 };
 const TAO_INSTR_SEC = 60;
 
@@ -10988,6 +11013,7 @@ function taoOutilsFin(){
 /* Prépare une partie : options mélangées une fois pour toutes, et verdicts du
    verbal remis dans l'ordre affiché. */
 function taoPrepare(cle, items){
+  if(cle==='eufte') return items.map(it=>({cle, src:it, opts:[], c:-1, why:null, ans:null, txt:'', chk:[], vu:false, flag:false, elim:new Set(), mask:new Set(), hl:null}));
   return items.map(it=>{
     const v = shuffleOpts(it);
     const why = it.why ? v.opts.map(o=>it.why[it.opts.indexOf(o)]) : null;
@@ -11002,7 +11028,7 @@ function runTAO(cfg, R){
   const root = () => document.getElementById('taoRoot');
   /* Une reprise rend les ensembles (propositions barrées, masquées) enregistrés en tableaux. */
   const parts = R ? R.parts.map(P=>({...P, q:P.q.map(x=>({...x, elim:new Set(x.elim||[]), mask:new Set(x.mask||[])}))}))
-    : cfg.parties.map(p=>({...TAO_SPEC[p.cle], cle:p.cle, duree:p.duree||TAO_SPEC[p.cle].duree, q:taoPrepare(p.cle, p.items), reste:p.duree||TAO_SPEC[p.cle].duree, fini:false, horsTemps:false}));
+    : cfg.parties.map(p=>({...TAO_SPEC[p.cle], cle:p.cle, duree:p.duree||TAO_SPEC[p.cle].duree, q:taoPrepare(p.cle, p.items), reste:p.duree||TAO_SPEC[p.cle].duree, fini:false, horsTemps:false, lang:p.lang||null}));
   let ip = R ? Math.max(0, Math.min(R.ip|0, parts.length-1)) : 0, iq = R ? Math.max(0, Math.min(R.iq|0, parts[ip].q.length-1)) : 0;
   let timer = null, zoom = R && R.zoom>0 ? R.zoom : 1, elimOn = !!(R && R.elimOn), maskOn = !!(R && R.maskOn), hlOuvert = false, hlCouleur = R && R.hlCouleur || 'jaune', gomme = false;
   let phase = 'instr', tInstr = TAO_INSTR_SEC;
@@ -11015,10 +11041,13 @@ function runTAO(cfg, R){
   const fig = o => typeof o==='string' ? o : shapeSVG(o);
   const L = i => String.fromCharCode(65+i);
 
-  function stop(){ clearInterval(timer); }
+  let tSaisie = null;
+  function stop(){ clearInterval(timer); clearTimeout(tSaisie); }
+  const repondu = x => x.cle==='eufte' ? !!(x.txt||'').trim() : x.ans!==null;
   /* Les consignes de la partie : page d'instructions, puis « Pièces jointes » pendant l'épreuve. */
   const regles = P => '<table class="spec-table"><tr><td>Questions</td><td>'+P.q.length+'</td></tr><tr><td>Durée</td><td>'+fmtTime(P.duree)+' pour cette partie, non reportable sur la suivante</td></tr>'
-    +'<tr><td>Options</td><td>'+(P.cle==='verbal'?'quatre affirmations, une seule correcte':'cinq propositions, une seule correcte')+'</td></tr></table>'
+    +(P.cle==='eufte' ? '<tr><td>Tâche</td><td>une consigne et un document source</td></tr><tr><td>Réponse</td><td>texte libre en Langue 2, compteur de mots, sans correcteur orthographique</td></tr><tr><td>Notation au concours</td><td>sur 10, seuil 5/10 (ici, auto-évaluation)</td></tr>'
+      : '<tr><td>Options</td><td>'+(P.cle==='verbal'||P.cle==='euknow'||P.cle==='digital'?'quatre '+(P.cle==='verbal'?'affirmations':'propositions')+', une seule correcte':'cinq propositions, une seule correcte')+'</td></tr>')+'</table>'
     +'<ul class="tao-rules">'
     +'<li>Navigation libre : barre numérotée, flèches, réponses modifiables jusqu\'à la soumission de la partie.</li>'
     +'<li><b>Marquer pour révision</b> (le signet) ajoute la question à la section « Marquées » de la <b>vue d\'ensemble</b>.</li>'
@@ -11077,12 +11106,17 @@ function runTAO(cfg, R){
   function rendre(){
     const P = parts[ip], Q = P.q[iq]; Q.vu = true;
     const it = Q.src;
+    const ta0 = document.getElementById('taoEssai'), foc = ta0 && document.activeElement===ta0 ? [ta0.selectionStart, ta0.selectionEnd] : null;
     let corps = '';
     if(P.cle==='verbal'){
       corps = '<div class="passage-box" id="taoPassage">'+it.passage+'</div>'
         +'<p class="tao-consigne">Parmi les propositions suivantes, laquelle est correcte ?</p>';
     } else if(P.cle==='numeric'){
       corps = (it.table?'<div class="data-wrap">'+it.table+'</div>':'')+'<div class="qcm-question">'+it.q+'</div>';
+    } else if(P.cle==='euknow' || P.cle==='digital'){
+      corps = '<div class="qcm-question">'+it.q+'</div>';
+    } else if(P.cle==='eufte'){
+      corps = taoEufteCorps(it, P);
     } else {
       corps = '<p class="tao-consigne">'+(it.kind==='set' ? 'Ces cinq figures respectent toutes une même règle. Laquelle des propositions la respecte aussi ?' : it.kind==='multi' ? 'Quelle figure doit venir en sixième position ?' : 'Quelle forme complète la séquence ?')+'</p>'
         +'<p class="abs-caption">'+(it.kind==='set'?'Énoncé':'La séquence')+'</p>'
@@ -11101,10 +11135,10 @@ function runTAO(cfg, R){
         +'</span>' : '';
     const etat = i => (Q.ans===i?' sel':'')+(Q.elim.has(i)?' elim':'')+(Q.mask.has(i)?' masq':'');
     const lib = i => Q.mask.has(i) ? ' data-masq="'+L(i)+' · masquée'+(Q.ans===i?' · réponse choisie':'')+'"' : '';
-    const opts = P.cle==='abstract'
+    const opts = P.cle==='eufte' ? taoEufteZone(P) : P.cle==='abstract'
       ? '<p class="abs-caption">Propositions</p><div class="abs-options">'+Q.opts.map((o,i)=>'<div class="abs-cell"><button class="abs-opt tao-opt'+(it.kind==='multi'?' ax':'')+etat(i)+'" data-i="'+i+'" aria-pressed="'+(Q.ans===i)+'"'+lib(i)+'><span class="abs-letter">'+L(i)+'</span>'+fig(o)+'</button>'+outils(i)+'</div>').join('')+'</div>'
-      : '<div>'+Q.opts.map((o,i)=>'<div class="tao-row"><button class="qcm-opt tao-opt'+etat(i)+'" data-i="'+i+'" aria-pressed="'+(Q.ans===i)+'"'+lib(i)+'><span class="tao-radio"></span><b>'+L(i)+'.</b> '+o+'</button>'+outils(i)+'</div>').join('')+'</div>';
-    const nav = P.q.map((x,i)=>'<button class="tao-n'+(x.ans!==null?' rep':x.vu?' vu':'')+(x.flag?' flag':'')+(i===iq?' cur':'')+'" data-q="'+i+'" aria-label="Question '+(i+1)+'">'+(i+1)+'</button>').join('');
+      : '<div'+(P.lang?' lang="'+P.lang+'"':'')+'>'+Q.opts.map((o,i)=>'<div class="tao-row"><button class="qcm-opt tao-opt'+etat(i)+'" data-i="'+i+'" aria-pressed="'+(Q.ans===i)+'"'+lib(i)+'><span class="tao-radio"></span><b>'+L(i)+'.</b> '+o+'</button>'+outils(i)+'</div>').join('')+'</div>';
+    const nav = P.q.map((x,i)=>'<button class="tao-n'+(repondu(x)?' rep':x.vu?' vu':'')+(x.flag?' flag':'')+(i===iq?' cur':'')+'" data-q="'+i+'" aria-label="Question '+(i+1)+'">'+(i+1)+'</button>').join('');
     const outil = (t, texte, on) => '<button data-t="'+t+'"'+(on===undefined ? '' : ' class="'+(on?'on':'')+'" aria-pressed="'+!!on+'"')+'>'+texte+'</button>';
     root().innerHTML = '<div class="tao">'
       +'<div class="tao-top">'
@@ -11112,14 +11146,14 @@ function runTAO(cfg, R){
         +'<div class="tao-tmr" id="taoTmr" aria-live="off">'+fmtTime(P.reste)+'</div>'
         +'<div class="tao-tools" role="toolbar" aria-label="Barre d\'outils">'
           +outil('docs','Pièces jointes')+outil('lr','Guide de lecture', !!document.getElementById('taoLR'))
-          +outil('calc','Calculatrice')+outil('acc','Accessibilité')+outil('hl','Surligneur', hlOuvert)
-          +outil('notes','Bloc-notes')+outil('rep','Élimination / masquage', elimOn||maskOn)
+          +(P.cle==='eufte' ? '' : outil('calc','Calculatrice'))+outil('acc','Accessibilité')+outil('hl','Surligneur', hlOuvert)
+          +outil('notes','Bloc-notes')+(P.cle==='eufte' ? '' : outil('rep','Élimination / masquage', elimOn||maskOn))
           +'<button data-t="zm" aria-label="Zoom arrière">Zoom −</button><button data-t="zp" aria-label="Zoom avant">Zoom +</button>'
         +'</div>'
         +(hlOuvert ? barreSurligneur() : '')
       +'</div>'
       +'<div class="tao-nav">'+nav+'<button class="tao-ov" id="taoOv">Vue d\'ensemble</button></div>'
-      +'<div class="tao-q" id="taoQ" style="zoom:'+zoom+'"><div class="tao-texte'+(gomme?' gomme':'')+'" id="taoTexte">'+(Q.hl || corps)+'</div>'+opts+'</div>'
+      +'<div class="tao-q'+(P.cle==='eufte'?' tao-eufte':'')+'" id="taoQ" style="zoom:'+zoom+'"><div class="tao-texte'+(gomme?' gomme':'')+'" id="taoTexte"'+(P.lang ? ' lang="'+P.lang+'"' : '')+'>'+(Q.hl || corps)+'</div>'+opts+'</div>'
       +'<div class="tao-foot">'
         +'<button class="tao-flag'+(Q.flag?' on':'')+'" id="taoFlag" aria-pressed="'+Q.flag+'">'+(Q.flag?'Marquée pour révision':'Marquer pour révision')+'</button>'
         +'<span class="tao-sp"></span>'
@@ -11146,7 +11180,8 @@ function runTAO(cfg, R){
     document.getElementById('taoPrev').addEventListener('click',()=>aller(iq-1));
     const nx = document.getElementById('taoNext'); if(nx) nx.addEventListener('click',()=>aller(iq+1));
     document.getElementById('taoSub').addEventListener('click',()=>confirmer());
-    document.getElementById('taoQuit').addEventListener('click',()=>dialogue('Quitter l\'examen ?','Les réponses de cette simulation seront perdues.',[['Continuer l\'examen',null],['Quitter',()=>{ stop(); quitterSession(cfg.retour); }]]));
+    document.getElementById('taoQuit').addEventListener('click',()=>dialogue('Quitter l\'examen ?',P.cle==='eufte' ? 'Ton texte ('+p2xMots(Q.txt)+' mot'+(p2xMots(Q.txt)>1?'s':'')+') sera perdu.' : 'Les réponses de cette simulation seront perdues.',[['Continuer l\'examen',null],['Quitter',()=>{ stop(); quitterSession(cfg.retour); }]]));
+    if(P.cle==='eufte') taoEufteLier(Q, ()=>{ clearTimeout(tSaisie); tSaisie = setTimeout(()=>{ if(phase==='q') sauver(); }, 800); }, foc);
     const zone = document.getElementById('taoTexte');
     zone.addEventListener('click', e=>{
       if(!gomme) return;
@@ -11163,7 +11198,7 @@ function runTAO(cfg, R){
       else if(t==='notes') taoBlocNotes();
       else if(t==='acc') taoAccessibilite();
       else if(t==='lr'){ taoGuideLecture(); aller(iq); }
-      else if(t==='docs') taoFenetre('taoDocs','Pièces jointes','<p class="acc-t">Instructions · '+P.nom+'</p>'+regles(P), innerWidth-380, 70);
+      else if(t==='docs') taoFenetre('taoDocs','Pièces jointes','<p class="acc-t">Instructions · '+P.nom+'</p>'+regles(P)+(P.cle==='eufte' ? taoEufteCorps(it, P) : ''), innerWidth-380, 70);
       else if(t==='hl'){
         hlOuvert = !hlOuvert; b.classList.toggle('on', hlOuvert); b.setAttribute('aria-pressed', hlOuvert);
         const barre = app.querySelector('.tao-hlbar');
@@ -11196,9 +11231,9 @@ function runTAO(cfg, R){
   }
   function vueEnsemble(){
     const P = parts[ip];
-    const rep = P.q.filter(x=>x.ans!==null).length, marq = P.q.map((x,i)=>x.flag?i:-1).filter(i=>i>=0);
+    const rep = P.q.filter(repondu).length, marq = P.q.map((x,i)=>x.flag?i:-1).filter(i=>i>=0);
     dialogue('Vue d\'ensemble · '+P.nom,
-      '<div class="tao-ov-grid">'+P.q.map((x,i)=>'<button class="tao-n'+(x.ans!==null?' rep':x.vu?' vu':'')+(x.flag?' flag':'')+(i===iq?' cur':'')+'" data-q="'+i+'">'+(i+1)+'</button>').join('')+'</div>'
+      '<div class="tao-ov-grid">'+P.q.map((x,i)=>'<button class="tao-n'+(repondu(x)?' rep':x.vu?' vu':'')+(x.flag?' flag':'')+(i===iq?' cur':'')+'" data-q="'+i+'">'+(i+1)+'</button>').join('')+'</div>'
       +'<p class="tao-leg"><span class="tao-n rep">1</span> réponse donnée <span class="tao-n vu">2</span> vue sans réponse <span class="tao-n">3</span> pas encore vue <span class="tao-n flag">4</span> marquée</p>'
       +'<p><b>'+rep+'</b> réponse'+(rep>1?'s':'')+' sur '+P.q.length+'. <b>Marquées</b> ('+marq.length+') : '+(marq.length ? marq.map(i=>'<button class="tao-lnk" data-q="'+i+'">Q'+(i+1)+'</button>').join(' ') : 'aucune')+'</p>',
       [['Fermer',null]]);
@@ -11215,8 +11250,14 @@ function runTAO(cfg, R){
   }
   function fermerDialogue(){ const d = app.querySelector('.tao-dlg-fond'); if(d) d.remove(); }
   function confirmer(){
-    const P = parts[ip], manque = P.q.filter(x=>x.ans===null).length, der = ip===parts.length-1;
+    const P = parts[ip], manque = P.q.filter(x=>!repondu(x)).length, der = ip===parts.length-1;
     const libelle = der ? 'Terminer le test' : 'Soumettre cette partie';
+    if(P.cle==='eufte'){
+      const mots = p2xMots(P.q[0].txt);
+      if(!mots) dialogue('Ta copie est vide', 'Tu n\'as encore rien écrit. Une copie vide ne rapporte aucun point.', [['Continuer à écrire',null],[libelle,()=>soumettre(false)]]);
+      else dialogue('Soumettre ton essai ?', '<b>'+mots+'</b> mot'+(mots>1?'s':'')+'. Une fois soumis, l\'essai ne peut plus être modifié. Il reste '+fmtTime(P.reste)+'.', [['Relire mon essai',null],[libelle,()=>soumettre(false)]]);
+      return;
+    }
     if(manque) dialogue('Questions sans réponse', 'Il reste <b>'+manque+'</b> question'+(manque>1?'s':'')+' sans réponse dans cette partie. Une question sans réponse ne rapporte aucun point, et aucune réponse fausse n\'est pénalisée.', [['Continuer à répondre',null],[libelle,()=>soumettre(false)]]);
     else dialogue(der?'Soumettre le test ?':'Soumettre cette partie ?', 'Une fois soumise, la partie ne peut plus être modifiée. Il reste '+fmtTime(P.reste)+'.', [['Réviser mes réponses',null],[der?'Soumettre le test':libelle,()=>soumettre(false)]]);
   }
@@ -11225,7 +11266,11 @@ function runTAO(cfg, R){
     const P = parts[ip];
     sauverSurlignage();
     P.fini = true;
-    P.q.forEach(x=>{ const st = PROGRESS[x.cle]; if(st){ st.att++; if(x.ans===x.c) st.cor++; } });
+    if(P.cle==='eufte'){ if(p2xMots(P.q[0].txt)) PROGRESS.eufte.sessions++; }
+    else {
+      P.q.forEach(x=>{ const st = PROGRESS[x.cle]; if(st){ st.att++; if(x.ans===x.c) st.cor++; } });
+      if(P.cle==='euknow' || P.cle==='digital') P.q.forEach(x=>{ if(x.ans!==null || x.vu){ try{ if(typeof carnetNoter==='function') carnetNoter(x.src && x.src.k, x.ans===x.c); }catch(e){} } });
+    }
     saveProgress(); renderStreak();
     const w = document.getElementById('taoCalc'); if(w) w.remove();
     const n = document.getElementById('taoNotes'); if(n) n.remove();
@@ -11256,24 +11301,29 @@ function runTAO(cfg, R){
       if(par.numeric) bilan += '<li>Numérique : <b>'+par.numeric.s+'/'+par.numeric.n+'</b> (le seuil de 10/20 se calcule avec l\'abstrait)</li>';
       if(par.abstract) bilan += '<li>Abstrait : <b>'+par.abstract.s+'/'+par.abstract.n+'</b> (le seuil de 10/20 se calcule avec le numérique)</li>';
     }
+    if(par.euknow) bilan += '<li>Connaissances UE : <b>'+par.euknow.s+'/'+par.euknow.n+'</b>'+(par.euknow.n===30?(par.euknow.s>=15?' · seuil 15/30 atteint':' · sous le seuil de 15/30'):'')+'</li>';
+    if(par.digital) bilan += '<li>Compétences numériques : <b>'+par.digital.s+'/'+par.digital.n+'</b>'+(par.digital.n===40?(par.digital.s>=20?' · seuil 20/40 atteint':' · sous le seuil de 20/40'):'')+'</li>';
+    const pe = parts.find(P=>P.cle==='eufte');
+    if(pe){ const m = p2xMots(pe.q[0].txt); bilan += '<li>EUFTE : copie de <b>'+m+' mot'+(m>1?'s':'')+'</b> · pas de note automatique, relis-la avec la grille</li>'; }
     if(!rejeu) try{
       const h = JSON.parse(localStorage.getItem('epso-examens')||'[]');
-      h.push({d:jourLocal(), t:cfg.titre, r:parts.map(P=>[P.cle, sc(P), P.q.length])});
+      h.push(Object.assign({d:jourLocal(), t:cfg.titre, q:cfg.quoi, r:parts.filter(P=>P.cle!=='eufte').map(P=>[P.cle, sc(P), P.q.length])}, pe ? {mots:p2xMots(pe.q[0].txt)} : {}));
       localStorage.setItem('epso-examens', JSON.stringify(h.slice(-30)));
     }catch(e){}
-    const revue = parts.map(P=>'<p class="eyebrow" style="color:var(--accent);margin:22px 0 8px;">'+P.nom.toUpperCase()+' · '+sc(P)+'/'+P.q.length+(P.horsTemps?' · temps écoulé':' · '+fmtTime(P.reste)+' non utilisées')+'</p>'
-      + P.q.map((x,i)=>{
+    const revue = parts.map(P=>'<p class="eyebrow" style="color:var(--accent);margin:22px 0 8px;">'+P.nom.toUpperCase()+(P.cle==='eufte' ? '' : ' · '+sc(P)+'/'+P.q.length)+(P.horsTemps?' · temps écoulé':' · '+fmtTime(P.reste)+' non utilisées')+'</p>'
+      + (P.cle==='eufte' ? taoEufteRevue(P) : P.q.map((x,i)=>{
           const it = x.src, ok = x.ans===x.c;
           const ennonce = P.cle==='verbal' ? '<div class="passage-box">'+it.passage+'</div>'
+            : P.cle==='euknow' || P.cle==='digital' ? '<div class="qcm-question"'+(P.lang?' lang="'+P.lang+'"':'')+'>'+it.q+'</div>'
             : P.cle==='numeric' ? (it.table?'<div class="data-wrap">'+it.table+'</div>':'')+'<div class="qcm-question">'+it.q+'</div>'
             : '<div class="abs-sequence">'+(it.kind==='multi' ? it.seqSvg.map(s=>'<div class="abs-shape-box ax">'+s+'</div>').join('') : it.seq.map(s=>'<div class="abs-shape-box">'+shapeSVG(s)+'</div>').join(''))+'</div>';
           const options = P.cle==='abstract'
             ? '<div class="abs-options">'+x.opts.map((o,k)=>'<div class="abs-opt'+(it.kind==='multi'?' ax':'')+(k===x.c?' correct':k===x.ans?' incorrect':'')+'"><span class="abs-letter">'+L(k)+'</span>'+fig(o)+'</div>').join('')+'</div>'
-            : x.opts.map((o,k)=>'<div class="qcm-opt'+(k===x.c?' correct':k===x.ans?' incorrect':'')+'"><b>'+L(k)+'.</b> '+o+'</div>').join('');
-          const expl = x.why ? '<ul class="why-list">'+x.why.map((w,k)=>'<li><b>'+L(k)+'.</b> '+w+'</li>').join('')+'</ul>' : (it.ex||'');
+            : (P.lang ? '<div lang="'+P.lang+'">' : '')+x.opts.map((o,k)=>'<div class="qcm-opt'+(k===x.c?' correct':k===x.ans?' incorrect':'')+'"><b>'+L(k)+'.</b> '+o+'</div>').join('')+(P.lang ? '</div>' : '');
+          const expl = x.why ? '<ul class="why-list">'+x.why.map((w,k)=>'<li><b>'+L(k)+'.</b> '+w+'</li>').join('')+'</ul>' : (P.lang && it.ex ? '<span lang="'+P.lang+'">'+it.ex+'</span>' : (it.ex||''));
           return '<details class="tao-rev'+(ok?' ok':x.ans===null?' vide':' ko')+'"><summary><span>Q'+(i+1)+'</span> '+(ok?'✓ juste':x.ans===null?'– sans réponse':'✗ '+L(x.ans)+' au lieu de '+L(x.c))+(x.flag?' · marquée':'')+'</summary>'
             + ennonce + options + '<div class="feedback '+(ok?'ok':'no')+'">Bonne réponse : '+L(x.c)+'. '+expl+'</div></details>';
-        }).join('')).join('');
+        }).join(''))).join('');
     root().innerHTML = '<div class="card session-end tao-res"><span class="eyebrow">'+cfg.titre+' · résultats</span>'
       +'<ul class="tao-bilan">'+bilan+'</ul>'
       +'<p style="color:var(--muted);">Barème du concours : aucune pénalité pour une réponse fausse. Statistiques cumulées mises à jour.</p>'
@@ -11281,6 +11331,7 @@ function runTAO(cfg, R){
       +'<div class="card"><h2 style="font-size:17px;">Correction détaillée</h2><p class="lede" style="font-size:14px;">Ouvre une question pour voir l\'énoncé, ta réponse et l\'explication.</p>'+revue+'</div>';
     document.getElementById('taoAgain').addEventListener('click',()=>runTAO(cfg.refaire()));
     document.getElementById('taoBack').addEventListener('click',()=>quitterSession(cfg.retour));
+    parts.filter(P=>P.cle==='eufte').forEach(P=>taoEufteGrille(P, sauver));
     scrollTo({top:0});
     /* La correction reste enregistrée jusqu'à « Retour » : un rechargement pendant
        la lecture la rouvre. Ce n'est plus une session en cours : le geste retour
@@ -11296,6 +11347,7 @@ function runTAO(cfg, R){
 
 /* Les trois examens blancs proposés : chaque test seul, ou la partie 1 entière. */
 function examenTAO(quoi, retour){
+  if(P2X_QUOI.indexOf(quoi)>=0) return examenP2(quoi, retour);
   const parties = [];
   if(quoi==='verbal' || quoi==='partie1') parties.push({cle:'verbal', items: verbalDraw(VERBAL_ALL, 20).map(i=>VERBAL_ALL[i])});
   if(quoi==='numeric' || quoi==='partie1') parties.push({cle:'numeric', items: mkNumericExam(10)});
@@ -11303,6 +11355,100 @@ function examenTAO(quoi, retour){
   const titres = {verbal:'Examen blanc · verbal', numeric:'Examen blanc · numérique', abstract:'Examen blanc · abstrait', partie1:'Examen blanc · partie 1 complète'};
   return {quoi, titre:titres[quoi], parties, retour, refaire:()=>examenTAO(quoi, retour)};
 }
+
+/* ===== EXAMEN BLANC PARTIE 2 =====
+   Les trois épreuves de la partie 2 dans l'interface TAO : connaissances UE
+   (30 q, 40 min), compétences numériques (40 q, 30 min) et essai EUFTE (40 min),
+   seuls ou à la suite. Les questions viennent des mêmes banques que les quiz, dans
+   la Langue 2 choisie. Identifiants réservés : examenP2, p2x*, taoEufte*. */
+const P2X_QUOI = ['euknow','digital','eufte','partie2'];
+function p2xMots(s){ return ((s||'').trim().match(/\S+/g)||[]).length; }
+function p2xEchapper(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function examenP2(quoi, retour){
+  const lang = P2_LANG, parties = [];
+  if(quoi==='euknow' || quoi==='partie2') parties.push({cle:'euknow', lang, items: shuffle(p2Bank(EU_QUIZ, EU_QUIZ_EN)).slice(0, EU_COUNT)});
+  if(quoi==='digital' || quoi==='partie2') parties.push({cle:'digital', lang, items: shuffle(p2Bank(DIGITAL_QUIZ, DIGITAL_QUIZ_EN)).slice(0, DIG_COUNT)});
+  if(quoi==='eufte' || quoi==='partie2') parties.push({cle:'eufte', lang, items:[eufteTask(Math.floor(Math.random()*EUFTE_TASKS.length))]});
+  const titres = {euknow:'Examen blanc · connaissances UE', digital:'Examen blanc · compétences numériques', eufte:'Examen blanc · EUFTE', partie2:'Examen blanc · partie 2 complète'};
+  return {quoi, titre:titres[quoi], parties, retour, refaire:()=>examenTAO(quoi, retour)};
+}
+/* Consigne et documents source : lisibles et surlignables dans le corps de la question. */
+function taoEufteCorps(it, P){
+  const en = P.lang==='en';
+  return '<div'+(P.lang?' lang="'+P.lang+'"':'')+'><div class="essay-prompt">'+it.brief+'</div>'
+    +'<details class="tao-eufte-src" open><summary>'+(en?'Source document':'Document source')+' · '+it.source+'</summary>'
+    +it.sources.map(x=>'<div class="passage-box" style="font-size:13.5px;">'+x+'</div>').join('')+'</details></div>';
+}
+/* Zone de rédaction, hors du corps surlignable. Le texte n'est jamais interpolé : il est posé comme valeur. */
+function taoEufteZone(P){
+  return '<div class="tao-eufte-zone"><label for="taoEssai" class="tao-eufte-lab">Ta réponse</label>'
+    +'<textarea id="taoEssai" class="essay-area tao-essai" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" data-gramm="false"'+(P.lang?' lang="'+P.lang+'"':'')+' aria-describedby="taoMots" placeholder="Rédige ici, en Langue 2."></textarea>'
+    +'<div class="essay-meta"><span id="taoMots">0 mots</span><span class="tao-eufte-note">Gardé sur cet appareil pendant l\'examen ; effacé quand tu quittes.</span></div></div>';
+}
+/* Liaison de la zone : saisie, compteur, focus rendu après un nouveau rendu. saisie() prévient la fermeture de runTAO. */
+function taoEufteLier(Q, saisie, foc){
+  const ta = document.getElementById('taoEssai'), mots = document.getElementById('taoMots');
+  if(!ta) return;
+  ta.value = Q.txt || '';
+  const maj = () => { const n = p2xMots(ta.value); mots.textContent = n+' mot'+(n>1?'s':''); };
+  maj();
+  ta.addEventListener('input', ()=>{ Q.txt = ta.value; maj(); saisie(); });
+  if(foc){ ta.focus(); try{ ta.setSelectionRange(foc[0], foc[1]); }catch(e){} }
+}
+/* Correction : copie, copie modèle, critères, grille d'auto-évaluation. */
+function taoEufteRevue(P){
+  const x = P.q[0], it = x.src, n = p2xMots(x.txt), lg = P.lang||'en';
+  const coches = CHECKLIST.filter((c,i)=>x.chk[i]).length;
+  return '<div class="tao-eufte-rev">'
+    +'<p class="eyebrow" style="margin:14px 0 8px;">Ta copie'+(n?' · '+n+' mot'+(n>1?'s':''):'')+'</p>'
+    +(n ? '<div class="passage-box" lang="'+lg+'" style="white-space:pre-wrap;">'+p2xEchapper(x.txt)+'</div>' : '<p class="lede" style="font-size:14.5px;">Copie vide</p>')
+    +'<details class="mth" open style="margin-top:14px;"><summary>Copie modèle, notée au maximum</summary>'
+    +'<div class="passage-box" lang="'+lg+'">'+(it.model||'')+'</div>'
+    +'<p class="eyebrow" style="color:var(--accent);margin:16px 0 8px;">Pourquoi cette copie marque sur chaque critère</p>'
+    +'<ul style="font-size:13.5px;line-height:1.6;">'+(it.why||[]).map(w=>'<li style="margin-bottom:7px;">'+w+'</li>').join('')+'</ul></details>'
+    +'<fieldset class="tao-eufte-grille"><legend>Grille d\'auto-évaluation</legend>'
+    +CHECKLIST.map((c,i)=>'<label class="checklist-item"><input type="checkbox" data-tchk="'+i+'"'+(x.chk[i]?' checked':'')+'><span>'+c+'</span></label>').join('')
+    +'<p class="tao-eufte-n" id="taoChkN">'+coches+' critère'+(coches>1?'s':'')+' sur '+CHECKLIST.length+' coché'+(coches>1?'s':'')+'</p></fieldset></div>';
+}
+function taoEufteGrille(P, sauver){
+  const x = P.q[0];
+  document.querySelectorAll('#taoRoot input[data-tchk]').forEach(c=>c.addEventListener('change',()=>{
+    x.chk[+c.dataset.tchk] = c.checked;
+    const k = CHECKLIST.filter((_,i)=>x.chk[i]).length, z = document.getElementById('taoChkN');
+    if(z) z.textContent = k+' critère'+(k>1?'s':'')+' sur '+CHECKLIST.length+' coché'+(k>1?'s':'');
+    sauver();
+  }));
+}
+function dernierExamenP2(){
+  let h = [];
+  try{ h = JSON.parse(localStorage.getItem('epso-examens')||'[]'); }catch(e){}
+  const d = Array.isArray(h) ? h.filter(x=>x && Array.isArray(x.r) && P2X_QUOI.indexOf(x.q)>=0).pop() : null;
+  if(!d) return '';
+  const nom = {euknow:'UE', digital:'numériques'}, bits = d.r.filter(r=>r && nom[r[0]]).map(r=>nom[r[0]]+' '+r[1]+'/'+r[2]);
+  if(Number.isFinite(d.mots)) bits.push('EUFTE '+d.mots+' mot'+(d.mots>1?'s':''));
+  if(!bits.length) return '';
+  return '<p class="exam-hist">Dernier examen blanc partie 2 ('+String(d.d).split('-').reverse().join('/')+') : '+bits.join(', ')+'.</p>';
+}
+function carteExamenP2(){
+  try{
+    return '<div class="card p2x-carte"><span class="eyebrow">Examen blanc · partie 2 · mode TAO</span>'
+      +'<h2 style="margin-top:6px;">La partie 2 en conditions réelles</h2>'
+      +'<p class="lede" style="font-size:14.5px;">Connaissances UE (30 questions, 40 min), compétences numériques (40 questions, 30 min), puis essai EUFTE (40 min), dans la même interface que la partie 1. Correction à la fin de chaque partie.</p>'
+      +'<button class="btn wide" data-p2exam="partie2" data-retour="dashboard">Partie 2 complète (110 min)</button>'
+      +'<div class="p2x-trio"><button class="btn ghost" data-p2exam="euknow" data-retour="dashboard">UE seul</button>'
+      +'<button class="btn ghost" data-p2exam="digital" data-retour="dashboard">Numériques seul</button>'
+      +'<button class="btn ghost" data-p2exam="eufte" data-retour="dashboard">EUFTE seul</button></div>'
+      +'<p class="exam-hist">Langue 2 de l\'examen : '+(P2_LANG==='en'?'anglais':'français')+' (à changer dans les onglets Connaiss. UE, Numériques ou EUFTE).</p>'
+      +dernierExamenP2()+'</div>';
+  }catch(e){ return ''; }
+}
+document.addEventListener('click', e=>{
+  const b = e.target && e.target.closest ? e.target.closest('[data-p2exam]') : null;
+  if(!b) return;
+  /* Le chrono de l'EUFTE s'arrête et sa grille est enregistrée avant l'examen : sinon son enregistrement ultérieur l'effacerait. */
+  ongletSauver(); clearInterval(ACTIVE_TIMER);
+  runTAO(examenTAO(b.dataset.p2exam, b.dataset.retour||CURRENT));
+});
 
 /* ================= PARTIE 2 · VERSION ANGLAISE =================
    Les tests 3 à 5 se passent en Langue 2. Chaque ligne traduit l'item de même rang
@@ -12030,6 +12176,7 @@ function renderEuKnow(){
       <p class="lede" style="font-size:15px;">Conseils adaptés de A. Baneth, <i>The Ultimate EU Test Book, Administrators</i> (2025), chapitres 9 et 10.</p>
     </details>
     ${p2LangRow('du quiz')}
+    <button class="btn ghost wide" data-p2exam="euknow" data-retour="euknow" style="margin-top:10px;min-height:44px;">Examen blanc en mode TAO (${EU_COUNT} q · ${EU_COUNT*EU_SEC/60} min)</button>
   </div>
   <div id="kbList"></div>
   <button class="btn wide" id="startQuiz" style="margin-top:6px;">Passer au quiz (${Math.min(EU_COUNT, EU_QUIZ.length)} questions tirées de ${EU_QUIZ.length} · 40 min au total)</button>`;
@@ -12066,6 +12213,7 @@ function renderDigital(){
     ${DIGITAL_QUIZ.length < DIG_COUNT ? '<div class="warn-box">Banque actuelle : '+DIGITAL_QUIZ.length+' questions, contre 40 au test réel. La session garde le rythme réel de 45 s par question, mais elle est plus courte que l\'épreuve. Banque à compléter.</div>' : ''}
     ${p2LangRow('du quiz')}
     <button class="btn wide" id="startQuiz">Passer au quiz (${Math.min(DIG_COUNT, DIGITAL_QUIZ.length)} questions · ${fmtTime(Math.min(DIG_COUNT, DIGITAL_QUIZ.length)*DIG_SEC)} au total)</button>
+    <button class="btn ghost wide" data-p2exam="digital" data-retour="digital" style="margin-top:10px;min-height:44px;">Examen blanc en mode TAO (${DIG_COUNT} q · ${DIG_COUNT*DIG_SEC/60} min)</button>
   </div>`;
   bindP2Lang();
   document.getElementById('startQuiz').addEventListener('click',()=>runQCMSession(p2Bank(DIGITAL_QUIZ, DIGITAL_QUIZ_EN),'digital',DIG_SEC,'Compétences numériques','Test 4','digital',DIG_COUNT,{lang:P2_LANG, source:'dg'}));
@@ -12076,6 +12224,7 @@ function renderEufte(){
   const app = document.getElementById('app');
   /* Sujet, chrono et grille cochée survivent à un rechargement ; le chrono est en
      pause tant que l'onglet n'est pas affiché. */
+  const racine0 = document.getElementById('taoRoot');
   let E = {};
   try{ E = JSON.parse(localStorage.getItem('epso-eufte-etat')||'{}') || {}; }catch(e){}
   let taskIdx = Number.isInteger(E.taskIdx) && E.taskIdx>=0 && E.taskIdx<EUFTE_TASKS.length ? E.taskIdx : Math.floor(Math.random()*EUFTE_TASKS.length);
@@ -12091,7 +12240,7 @@ function renderEufte(){
   loadDraft().then(draft=>{
     /* Le brouillon arrive de façon asynchrone : si l'utilisateur a changé d'onglet
        entre-temps, peindre l'EUFTE écraserait la page qu'il vient d'ouvrir. */
-    if(CURRENT !== 'eufte') return;
+    if(CURRENT !== 'eufte' || (document.getElementById('taoRoot') && document.getElementById('taoRoot') !== racine0)) return;   // ni autre onglet, ni examen TAO repris entre-temps
     app.innerHTML = `
     <div class="card">
       <span class="eyebrow">Test 5 · EUFTE (Free-Text Essay on EU Matters) · <span class="pill l2">en Langue 2 (anglais)</span></span>
@@ -12135,6 +12284,7 @@ function renderEufte(){
         <p class="lede" style="font-size:15px;">Méthode adaptée de A. Baneth, <i>The Ultimate EU Test Book, Administrators</i> (2025), chapitres 12 et 13.</p>
       </details>
       ${p2LangRow('du sujet')}
+      <button class="btn ghost wide" data-p2exam="eufte" data-retour="eufte" style="margin-bottom:10px;min-height:44px;">Examen blanc en mode TAO (40 min, sujet tiré au sort)</button>
       <div class="essay-meta"><span>Sujet <b id="taskNum"></b> sur ${EUFTE_TASKS.length}</span>
         <button class="btn ghost" id="newTask" style="padding:11px 16px;min-height:44px;font-size:14.5px;">Changer de sujet</button></div>
       <div id="taskZone"></div>
