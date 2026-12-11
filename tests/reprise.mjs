@@ -12,6 +12,7 @@ let srv = null, URL = process.argv[2];
 if (!URL) {
   const port = await portLibre();
   srv = spawn('python3', ['-m', 'http.server', String(port), '--bind', '127.0.0.1'], { cwd: RACINE, stdio: 'ignore' });
+  srv.unref();  // le serveur ne doit pas retenir Node à la fin du test
   URL = 'http://127.0.0.1:' + port + '/epso_ad5_prep.html';
   for (let i = 0; i < 50; i++) { try { const r = await fetch(URL, { method: 'HEAD' }); if (r.ok) break; } catch (e) {} await new Promise(r => setTimeout(r, 100)); }
 }
@@ -220,3 +221,4 @@ ok('taille de l\'enregistrement d\'un examen complet raisonnable (< 1 Mo)', tail
 console.log('taille examen partie 1 :', Math.round(taille/1024)+' Ko');
 ok('aucune erreur JS', !errs.length, errs.join(' | '));
 await t.finir(ctx, b);
+arreterServeur();
