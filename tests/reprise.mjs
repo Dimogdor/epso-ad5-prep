@@ -113,10 +113,16 @@ ok('méga : la compétence suivante commence par sa fiche', await E(()=>!!docume
 await E(()=>document.getElementById('megaQuit').click()); await W(100);
 /* 8. Examen blanc TAO, partie 1 complète */
 await E(()=>goTo('dashboard')); await W(150);
-await p.click('#examP1'); await W(150);
+await E(()=>{ const b=document.getElementById('examP1'), d=b.closest('details'); if(d) d.open=true; b.click(); });
+await p.waitForFunction(()=>!!document.getElementById('taoGo')); await W(600);  // délai humain avant le rechargement
 await recharger();
 await p.waitForFunction(()=>!!document.getElementById('taoGo'), null, {timeout:10000}).catch(()=>{});
-ok('TAO : page d\'instructions restaurée', await E(()=>!!document.getElementById('taoGo') && /partie 1 sur 3/.test(document.querySelector('.tao-instr .eyebrow').textContent)));
+const diagTao = await E(()=>{ let r=null; try{ r=JSON.parse(localStorage.getItem('epso-reprise')||'null'); }catch(e){}
+  return JSON.stringify({courant:CURRENT, reprise:r?{type:r.type,phase:r.phase,susp:!!r.suspendue,age:Date.now()-r.t,onglet:r.onglet}:null,
+    bandeau:(document.getElementById('repriseBar')||{}).innerText||'', toast:(document.getElementById('toast')||{}).textContent||'', etat:history.state}); });
+const taoOk = await E(()=>!!document.getElementById('taoGo') && /partie 1 sur 3/.test(document.querySelector('.tao-instr .eyebrow').textContent));
+ok('TAO : page d\'instructions restaurée', taoOk, diagTao);
+if(!taoOk) console.log('DIAG', diagTao, 'erreurs:', errs.join(' | '));
 await p.click('#taoGo'); await W(80);
 await E(()=>document.querySelector('.tao-opt').click()); await W(30);
 await E(()=>document.getElementById('taoNext').click()); await W(30);
@@ -191,7 +197,7 @@ ok('quiz UE : la fin de session efface l\'enregistrement', await E(()=>!!documen
 await recharger();
 ok('après une session terminée, le rafraîchissement ne relance rien', await E(()=>!document.getElementById('exitBtn') && !document.getElementById('repriseBar')));
 /* 13. Taille de l'enregistrement le plus lourd */
-await E(()=>goTo('dashboard')); await W(100); await p.click('#examP1'); await W(100); await E(()=>document.getElementById('taoGo').click()); await W(100);
+await E(()=>goTo('dashboard')); await W(100); await E(()=>{ const b=document.getElementById('examP1'), d=b.closest('details'); if(d) d.open=true; b.click(); }); await W(100); await E(()=>document.getElementById('taoGo').click()); await W(100);
 const taille = await E(()=>localStorage.getItem('epso-reprise').length);
 ok('taille de l\'enregistrement d\'un examen complet raisonnable (< 1 Mo)', taille < 1e6, Math.round(taille/1024)+' Ko');
 console.log('taille examen partie 1 :', Math.round(taille/1024)+' Ko');

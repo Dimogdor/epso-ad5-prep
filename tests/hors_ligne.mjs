@@ -50,7 +50,7 @@ ok('hors connexion : le rafraîchissement recharge l\'app depuis l\'appareil', a
 ok('hors connexion : la session reprend à la même question', await E(()=>document.querySelector('.qcm-question').innerText)===q1);
 // Hors connexion : tout l'app fonctionne (examen blanc, figures, cours)
 await E(()=>document.getElementById('exitBtn').click()); await W(150);
-await E(()=>goTo('dashboard')); await W(200); await p.click('#examP1'); await W(150); await E(()=>document.getElementById('taoGo').click()); await W(150);
+await E(()=>goTo('dashboard')); await W(200); await E(()=>{ const b=document.getElementById('examP1'), d=b.closest('details'); if(d) d.open=true; b.click(); }); await W(150); await E(()=>document.getElementById('taoGo').click()); await W(150);
 ok('hors connexion : examen blanc partie 1 lancé', await E(()=>!!document.getElementById('taoTmr') && !!document.getElementById('taoPassage')));
 await E(()=>{ const bs=[...document.querySelectorAll('.tao-tools [data-t="calc"]')]; bs[0].click(); }); await W(100);
 ok('hors connexion : calculatrice TAO', await E(()=>!!document.getElementById('taoCalc')));

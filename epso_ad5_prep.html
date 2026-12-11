@@ -9392,12 +9392,24 @@ function renderDashboard(){
     {id:'numabs',label:'Abstrait',m:'abstract'},{id:'euknow',label:'Connaiss. UE',m:'euknow'},
     {id:'digital',label:'Numériques',m:'digital'},
   ];
+  /* Après la semaine de test de la partie 1, l'accueil met la partie 2 en avant :
+     l'examen blanc de la partie 1 reste disponible, replié en fin de page. */
+  const apresP1 = jourLocal() > '2026-11-13';
+  const exam1 = `<span class="eyebrow">Examen blanc · mode TAO</span>
+    <h2 style="margin-top:6px;">La partie 1 en conditions réelles</h2>
+    <p class="lede" style="font-size:14.5px;">Verbal (20 textes, 35 min), puis numérique (10 questions, 20 min), puis abstrait
+    (10 séries, 10 min), dans l'interface décrite par les instructions TAO : minuteur par partie, navigation libre, signets,
+    vue d'ensemble, pièces jointes, guide de lecture, calculatrice à point décimal, accessibilité, surligneur en couleurs, bloc-notes à formes,
+    élimination et masquage des réponses. Correction à la fin seulement.</p>
+    <button class="btn wide" id="examP1">Lancer l'examen blanc complet (65 min)</button>
+    ${dernierExamen()}`;
   app.innerHTML = `
   <div class="card">
     <span class="eyebrow">EPSO/AD/427/26 · Graduate Administrators</span>
     <h2 style="font-size:26px;margin-top:8px;">Concours généraliste AD5</h2>
     <p class="lede">Cinq tests écrits passés à distance, sans centre d'évaluation ni oral.
     1 490 places sur la liste de réserve, aucune expérience professionnelle requise.</p>
+    ${apresP1 ? '<p class="lede" style="font-size:14.5px;margin-top:-4px;"><b>Partie 1 passée</b> du 9 au 13 novembre 2026, par 75 274 candidats. <b>Partie 2</b> au printemps 2027 pour ceux qui franchissent les seuils.</p>' : ''}
     <div class="stat-grid">
       <div class="stat-box"><div class="n">5</div><div class="l">tests écrits</div></div>
       <div class="stat-box"><div class="n">1 490</div><div class="l">places sur liste</div></div>
@@ -9408,17 +9420,7 @@ function renderDashboard(){
   </div>
   ${prochaineEtape()}
   ${carteCarnet()}
-
-  <div class="card">
-    <span class="eyebrow">Examen blanc · mode TAO</span>
-    <h2 style="margin-top:6px;">La partie 1 en conditions réelles</h2>
-    <p class="lede" style="font-size:14.5px;">Verbal (20 textes, 35 min), puis numérique (10 questions, 20 min), puis abstrait
-    (10 séries, 10 min), dans l'interface décrite par les instructions TAO : minuteur par partie, navigation libre, signets,
-    vue d'ensemble, pièces jointes, guide de lecture, calculatrice à point décimal, accessibilité, surligneur en couleurs, bloc-notes à formes,
-    élimination et masquage des réponses. Correction à la fin seulement.</p>
-    <button class="btn wide" id="examP1">Lancer l'examen blanc complet (65 min)</button>
-    ${dernierExamen()}
-  </div>
+  ${apresP1 ? '' : '<div class="card">'+exam1+'</div>'}
   ${carteExamenP2()}
 
   <div class="card">
@@ -9460,7 +9462,8 @@ function renderDashboard(){
     Le classement préliminaire désigne ensuite les candidats dont l'EUFTE est corrigé et
     l'admissibilité vérifiée, en principe 1,5 fois le nombre de places ; en cas d'égalité à la dernière
     place, tous les candidats ex æquo passent.</p>
-  </div>`;
+  </div>
+  ${apresP1 ? '<div class="card"><details class="mth"><summary>Partie 1 · examen blanc (archive)</summary>'+exam1+'</details></div>' : ''}`;
   app.querySelectorAll('[data-goto]').forEach(b=>b.addEventListener('click',()=>goTo(b.dataset.goto)));
   document.getElementById('examP1').addEventListener('click',()=>runTAO(examenTAO('partie1','dashboard')));
 }

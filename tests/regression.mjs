@@ -216,7 +216,7 @@ await essayer(t, 'examen TAO', async () => {
 
   await E(() => goTo('dashboard'));
   await attendre(() => document.getElementById('examP1'));
-  await p.click('#examP1');
+  await E(()=>{ const b=document.getElementById('examP1'), d=b.closest('details'); if(d) d.open=true; b.click(); });
   await attendre(() => document.getElementById('taoGo'));
   ok('TAO : page d\'instructions de la partie 1', await E(() => /partie 1 sur 3/.test(document.querySelector('.tao-instr .eyebrow').textContent) && !!document.getElementById('taoCd') && document.querySelector('.tao-instr').innerText.length > 300));
   await p.screenshot({ path: OUT + '/tao_instructions.png' });
