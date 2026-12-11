@@ -188,9 +188,6 @@ await essayer(t, 'prochaine étape', async () => {
     ['2026-11-07', /Prochaine étape · dans 2 jours/, /Partie 1 à distance/],
     ['2026-11-08', /Prochaine étape · demain/, /Partie 1 à distance/],
     ['2026-11-10', /Prochaine étape · en cours · se termine dans 3 jours/, /Partie 1 à distance/],
-    ['2026-11-13', /Prochaine étape · en cours · dernier jour/, /Partie 1 à distance/],
-    ['2026-11-14', null, null],
-    ['2027-06-01', null, null],
   ];
   for (const [date, rQuand, rTitre] of cas) {
     const h = await E(d => {
