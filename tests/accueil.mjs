@@ -69,11 +69,11 @@ async function ouvrir(jour, largeur){
     const i = t.findIndex(x => /Re-tests/.test(x.t));
     return { n: t.length, retest: i >= 0 && /premier trimestre 2027/.test(t[i].t), suivante: i >= 0 && /next/.test(t[i].c),
       p1fait: t.some(x => /Partie 1 à distance/.test(x.t) && /done/.test(x.c)), printemps: t.some(x => /printemps 2027/.test(x.t)),
-      plan: /Décembre 2026/.test(document.getElementById('app').textContent) };
+      plan: /Janvier-février 2027/.test(document.getElementById('app').textContent) };
   });
   ok('Concours : re-tests du premier trimestre 2027, étape suivante', r.retest && r.suivante, JSON.stringify(r));
   ok('Concours : partie 1 marquée passée, partie 2 au printemps 2027', r.p1fait && r.printemps);
-  ok('Concours : plan de la partie 2 à partir de décembre 2026', r.plan);
+  ok('Concours : plan de la partie 2 pour les mois à venir', r.plan);
   ok('Concours : aucune erreur JS', !errs.length, errs.join(' | '));
   await ctx.close();
 }
